@@ -14,9 +14,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Reset token is missing or invalid.' }, { status: 400 });
     }
 
-    if (cleanPassword.length < 12) {
+    if (cleanPassword.length < 6) {
       return NextResponse.json(
-        { error: 'Password must be at least 12 characters long.' },
+        { error: 'Password must be at least 6 characters long.' },
         { status: 400 }
       );
     }
@@ -30,7 +30,6 @@ export async function POST(req: Request) {
 
     const tokenHash = hashToken(cleanToken);
 
-    // Verify token validity
     const res = await pool.query(
       `SELECT id, user_id, expires_at
        FROM password_reset_tokens
@@ -53,7 +52,6 @@ export async function POST(req: Request) {
 
       const newPasswordHash = hashPassword(cleanPassword);
 
-      // Update password
       await client.query(
         `UPDATE users
          SET password_hash = $1, password_changed_at = now(), updated_at = now()
@@ -61,19 +59,16 @@ export async function POST(req: Request) {
         [newPasswordHash, tokenRecord.user_id]
       );
 
-      // Mark token as used
       await client.query(
         'UPDATE password_reset_tokens SET used_at = now() WHERE id = $1',
         [tokenRecord.id]
       );
 
-      // Invalidate existing sessions for security
       await client.query(
         'DELETE FROM auth_sessions WHERE user_id = $1',
         [tokenRecord.user_id]
       );
 
-      // Record audit trail
       await client.query(
         `INSERT INTO audit_log (entity_type, entity_id, action, new_value)
          VALUES ('users', $1, 'PASSWORD_RESET', $2)`,

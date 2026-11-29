@@ -105,12 +105,12 @@ export default function ForgotPasswordPage() {
 
           <form onSubmit={handleSubmit} className="auth-form">
             <label>
-              Email Address
+              User ID or Email Address
               <input
-                type="email"
+                type="text"
                 required
-                autoComplete="email"
-                placeholder="name@company.com"
+                autoComplete="username"
+                placeholder="e.g. UCON-SA-001 or name@company.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
               />

@@ -158,9 +158,37 @@ export default function ERPLayout({ children }: { children: React.ReactNode }) {
               <div className="header-title">{activeNav?.[2] || 'ERP'}</div>
             </div>
           </div>
-          <div className="user-pill">
-            <span>{user?.name || 'Staff User'}</span>
-            <small>{user?.role || 'User'}</small>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div className="user-pill">
+              <span>
+                {user?.name || 'Staff User'}{' '}
+                {user?.user_code && (
+                  <code
+                    style={{
+                      fontSize: 10.5,
+                      fontWeight: 800,
+                      background: '#0b2345',
+                      color: '#fde047',
+                      padding: '2px 6px',
+                      borderRadius: 5,
+                      marginLeft: 4,
+                    }}
+                  >
+                    {user.user_code}
+                  </code>
+                )}
+              </span>
+              <small>{user?.role || 'User'}</small>
+            </div>
+            <button
+              type="button"
+              className="ghost"
+              style={{ fontSize: 11.5, padding: '7px 11px' }}
+              onClick={logout}
+              title="Switch Role or Sign Out"
+            >
+              Switch Role / Sign Out
+            </button>
           </div>
         </header>
 

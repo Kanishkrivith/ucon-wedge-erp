@@ -25,8 +25,8 @@ export default function RegisterPage() {
     setError('');
     setMessage('');
 
-    if (form.password.length < 12) {
-      setError('Password must be at least 12 characters long.');
+    if (form.password.length < 6) {
+      setError('Password must be at least 6 characters long.');
       setLoading(false);
       return;
     }
@@ -148,22 +148,23 @@ export default function RegisterPage() {
                 value={form.requestedRole}
                 onChange={(e) => setForm({ ...form, requestedRole: e.target.value })}
               >
-                <option value="Production Staff">Production Staff (15 Stages, Daily Logs)</option>
-                <option value="Purchase Manager">Purchase Manager (Vendors, POs, Invoices)</option>
-                <option value="Document Admin">Document Admin (OCR Review &amp; Posting)</option>
-                <option value="Director">Director (Management &amp; Financials)</option>
-                <option value="MD">Managing Director (Full Unit Oversight)</option>
+                <option value="Production Staff">⚙️ Production Staff (User ID: UCON-PRD-XXX)</option>
+                <option value="Purchase Manager">🛒 Purchase Manager (User ID: UCON-PUR-XXX)</option>
+                <option value="Document Admin">📄 Document Admin (User ID: UCON-DOC-XXX)</option>
+                <option value="Director">📊 Director (User ID: UCON-DIR-XXX)</option>
+                <option value="MD">🏛️ Managing Director (User ID: UCON-MD-XXX)</option>
+                <option value="Super Admin">👑 Super Admin (User ID: UCON-SA-XXX)</option>
               </select>
             </label>
 
             <label>
-              Password (minimum 12 characters)
+              Password (minimum 6 characters)
               <div className="password-wrap">
                 <input
                   type={showPassword ? 'text' : 'password'}
                   required
-                  minLength={12}
-                  placeholder="Enter strong password (12+ chars)"
+                  minLength={6}
+                  placeholder="Enter password (6+ chars)"
                   value={form.password}
                   onChange={(e) => setForm({ ...form, password: e.target.value })}
                 />
@@ -183,7 +184,7 @@ export default function RegisterPage() {
               <input
                 type={showPassword ? 'text' : 'password'}
                 required
-                minLength={12}
+                minLength={6}
                 placeholder="Re-enter password to verify"
                 value={form.confirmPassword}
                 onChange={(e) => setForm({ ...form, confirmPassword: e.target.value })}
