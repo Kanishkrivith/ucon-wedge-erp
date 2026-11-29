@@ -1,105 +1,46 @@
 import { NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import { pool } from '@/lib/db';
-import { hashPassword, hashToken } from '@/lib/auth';
+import { hashToken } from '@/lib/auth';
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json();
-    const rawIdentifier = String(body.identifier || body.userId || body.email || '').trim();
-    const newPassword = String(body.newPassword || '');
-    const confirmPassword = String(body.confirmPassword ?? body.newPassword ?? '');
+    const { email } = await req.json();
+    const cleanEmail = String(email || '').trim().toLowerCase();
 
-    if (!rawIdentifier) {
-      return NextResponse.json(
-        { error: 'Please enter your registered User ID (e.g. UCON-SA-001) or Email Address.' },
-        { status: 400 }
-      );
+    const genericResponse = {
+      ok: true,
+      message: 'If an active account exists for that email, password reset instructions have been generated.',
+    };
+
+    if (!cleanEmail) {
+      return NextResponse.json({ error: 'Please enter your email address.' }, { status: 400 });
     }
 
-    // Look up user by User ID or Email
+    // Look up user
     const res = await pool.query(
-      `SELECT id, user_code, name, email, role, active, account_status
-       FROM users
-       WHERE LOWER(email) = LOWER($1)
-          OR UPPER(user_code) = UPPER($1)
-       LIMIT 1`,
-      [rawIdentifier]
+      'SELECT id, name, email, active, account_status FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1',
+      [cleanEmail]
     );
 
     const user = res.rows[0];
 
-    if (!user) {
-      return NextResponse.json(
-        { error: `No registered account found matching '${rawIdentifier}'. Please check your User ID or Email.` },
-        { status: 404 }
-      );
+    // If no user or user is not active, return generic response to prevent user enumeration
+    if (!user || !user.active || user.account_status !== 'ACTIVE') {
+      return NextResponse.json(genericResponse);
     }
 
-    // Mode 1: Direct Password Reset from the Front Page Forgot Password form
-    if (newPassword) {
-      if (newPassword.length < 6) {
-        return NextResponse.json(
-          { error: 'New password must be at least 6 characters long.' },
-          { status: 400 }
-        );
-      }
-
-      if (newPassword !== confirmPassword) {
-        return NextResponse.json(
-          { error: 'New password and confirm password do not match.' },
-          { status: 400 }
-        );
-      }
-
-      const newHash = hashPassword(newPassword);
-      await pool.query(
-        `UPDATE users
-         SET password_hash = $1,
-             password_changed_at = now(),
-             updated_at = now(),
-             active = true,
-             account_status = 'ACTIVE'
-         WHERE id = $2`,
-        [newHash, user.id]
-      );
-
-      await pool.query('DELETE FROM auth_sessions WHERE user_id = $1', [user.id]);
-
-      try {
-        await pool.query(
-          `INSERT INTO audit_log (entity_type, entity_id, action, new_value)
-           VALUES ('users', $1, 'PASSWORD_RESET_DIRECT', $2)`,
-          [
-            user.id,
-            JSON.stringify({
-              userCode: user.user_code,
-              email: user.email,
-              resetAt: new Date().toISOString(),
-            }),
-          ]
-        );
-      } catch (_) {}
-
-      return NextResponse.json({
-        ok: true,
-        directReset: true,
-        userCode: user.user_code,
-        email: user.email,
-        role: user.role,
-        message: `Password updated successfully for ${user.name} (User ID: ${user.user_code} · Role: ${user.role}). You can now sign in.`,
-      });
-    }
-
-    // Mode 2: Generate 32-byte single-use reset token link
+    // Generate 32-byte secure random token
     const token = crypto.randomBytes(32).toString('base64url');
     const tokenHash = hashToken(token);
 
+    // Invalidate prior unused tokens
     await pool.query(
       'DELETE FROM password_reset_tokens WHERE user_id = $1 OR expires_at < now()',
       [user.id]
     );
 
+    // Insert new token valid for 30 minutes
     await pool.query(
       `INSERT INTO password_reset_tokens (user_id, token_hash, expires_at)
        VALUES ($1, $2, now() + interval '30 minutes')`,
@@ -107,14 +48,12 @@ export async function POST(req: Request) {
     );
 
     const resetUrl = `/reset-password?token=${token}`;
+    console.log(`[UCON ERP] Password Reset requested for ${cleanEmail}. Direct link: ${resetUrl}`);
 
+    // In local development, return resetUrl to assist immediate testing
     return NextResponse.json({
-      ok: true,
-      userCode: user.user_code,
-      email: user.email,
-      role: user.role,
-      message: `Password recovery token generated for ${user.name} (User ID: ${user.user_code}).`,
-      resetUrl,
+      ...genericResponse,
+      resetUrl: process.env.NODE_ENV !== 'production' ? resetUrl : undefined,
     });
   } catch (error: any) {
     console.error('Forgot password error:', error);

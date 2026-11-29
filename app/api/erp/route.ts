@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { pool } from '@/lib/db';
-import { getSessionUser, requireSuperAdmin, hashPassword } from '@/lib/auth';
+import { getSessionUser, requireSuperAdmin } from '@/lib/auth';
 
 const ok = NextResponse.json;
 
@@ -381,33 +381,22 @@ export async function GET(req: Request) {
 
     // 8. Admin Users & Permissions
     if (resource === 'admin') {
+      await requireSuperAdmin();
       const [users, audit] = await Promise.all([
         pool.query(`
-          SELECT
-            id, user_code, name, email, role, department, designation,
-            active, account_status, requested_at, last_login_at
+          SELECT id, name, email, role, active, account_status, requested_at, last_login_at
           FROM users
-          ORDER BY
-            CASE role
-              WHEN 'Super Admin' THEN 1
-              WHEN 'MD' THEN 2
-              WHEN 'DIRECTOR' THEN 3
-              WHEN 'PURCHASE_MANAGER' THEN 4
-              WHEN 'PRODUCTION_STAFF' THEN 5
-              WHEN 'DOCUMENT_ADMIN' THEN 6
-              ELSE 7
-            END,
-            user_code ASC
+          ORDER BY created_at DESC
         `),
         pool.query(`
-          SELECT al.*, u.name AS user_name, u.user_code AS user_code
+          SELECT al.*, u.name AS user_name
           FROM audit_log al
           LEFT JOIN users u ON u.id = al.changed_by
           ORDER BY al.changed_at DESC
           LIMIT 100
         `),
       ]);
-      return ok({ users: users.rows, audit: audit.rows, currentUserRole: u.role });
+      return ok({ users: users.rows, audit: audit.rows });
     }
 
     return ok({ error: 'Unknown resource' }, { status: 404 });
@@ -694,50 +683,9 @@ export async function POST(req: Request) {
       return ok({ ok: true, id: q.rows[0].id });
     }
 
-    // 8. User Status Approval / Role Update / Password Reset (Super Admin / MD)
+    // 8. User Status Approval / Rejection (Super Admin)
     if (r === 'user_status') {
-      if (body.action === 'reset_password') {
-        const newPass = String(body.newPassword || 'admin123');
-        if (newPass.length < 6) {
-          return ok({ error: 'Password must be at least 6 characters.' }, { status: 400 });
-        }
-        const hashed = hashPassword(newPass);
-        await pool.query(
-          `UPDATE users
-           SET password_hash = $1,
-               password_changed_at = now(),
-               active = true,
-               account_status = 'ACTIVE'
-           WHERE id = $2`,
-          [hashed, body.userId]
-        );
-        await pool.query(
-          `INSERT INTO audit_log (entity_type, entity_id, action, new_value, changed_by)
-           VALUES ('users', $1, 'ADMIN_PASSWORD_RESET', $2, $3)`,
-          [body.userId, JSON.stringify({ resetBy: u.email }), u.id]
-        );
-        return ok({ ok: true, message: 'Password reset successfully.' });
-      }
-
-      if (body.action === 'update_role') {
-        await pool.query(
-          `UPDATE users
-           SET role = $1,
-               user_code = COALESCE($2, user_code),
-               department = COALESCE($3, department),
-               reviewed_at = now(),
-               reviewed_by = $4
-           WHERE id = $5`,
-          [body.role, body.userCode || null, body.department || null, u.id, body.userId]
-        );
-        await pool.query(
-          `INSERT INTO audit_log (entity_type, entity_id, action, new_value, changed_by)
-           VALUES ('users', $1, 'ROLE_UPDATED', $2, $3)`,
-          [body.userId, JSON.stringify({ role: body.role, userCode: body.userCode }), u.id]
-        );
-        return ok({ ok: true, message: 'User role updated.' });
-      }
-
+      await requireSuperAdmin();
       const isActive = body.status === 'ACTIVE';
       await pool.query(
         `UPDATE users
