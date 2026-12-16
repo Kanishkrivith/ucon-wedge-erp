@@ -284,52 +284,29 @@ export default function DashboardPage() {
               animation: 'fadeIn 0.2s ease',
             }}
           >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 6 }}>
               <div style={{ fontSize: 11, fontWeight: 800, color: '#166534', textTransform: 'uppercase' }}>
-                {aiResponse.viaVoice ? '🎙️ VOICE Q: ' : 'Q: '}&ldquo;{aiResponse.question}&rdquo;
+                Q: &ldquo;{aiResponse.question}&rdquo;
               </div>
-              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                <button
-                  type="button"
-                  onClick={() => speakBrief(aiResponse.spokenSummary || aiResponse.answer)}
-                  style={{
-                    background: speaking ? '#fee2e2' : '#ffffff',
-                    color: speaking ? '#b91c1c' : '#166534',
-                    border: '1px solid #86efac',
-                    borderRadius: 7,
-                    padding: '4px 10px',
-                    fontSize: 11,
-                    fontWeight: 800,
-                  }}
-                >
-                  {speaking ? '⏹ Stop Audio' : '🔊 Listen to Brief'}
-                </button>
-                {aiResponse.engine && (
-                  <span className="badge green" style={{ fontSize: 10 }}>{aiResponse.engine}</span>
-                )}
-              </div>
+              <button
+                type="button"
+                onClick={() => speakBrief(aiResponse.spokenSummary || aiResponse.answer)}
+                style={{
+                  background: speaking ? '#fee2e2' : '#ffffff',
+                  color: speaking ? '#b91c1c' : '#166534',
+                  border: '1px solid #86efac',
+                  borderRadius: 7,
+                  padding: '4px 10px',
+                  fontSize: 11,
+                  fontWeight: 800,
+                }}
+              >
+                {speaking ? '⏹ Stop Audio' : '🔊 Listen'}
+              </button>
             </div>
             <div style={{ fontSize: 13.5, color: '#14532d', lineHeight: 1.6, fontWeight: 500 }}>
               <FormattedAiText text={aiResponse.answer} />
             </div>
-
-            {Array.isArray(aiResponse.evidenceCards) && aiResponse.evidenceCards.length > 0 && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 8, marginTop: 12 }}>
-                {aiResponse.evidenceCards.map((c: any, i: number) => (
-                  <div key={i} style={{ background: '#ffffff', border: '1px solid #bbf7d0', borderRadius: 8, padding: '8px 10px' }}>
-                    <div style={{ fontSize: 10, fontWeight: 800, color: '#166534', textTransform: 'uppercase' }}>{c.label}</div>
-                    <div style={{ fontSize: 15, fontWeight: 900, color: '#0f172a', marginTop: 2 }}>{c.value}</div>
-                    <div style={{ fontSize: 10.5, color: '#475569' }}>{c.sub}</div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {aiResponse.evidence && (
-              <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid #dcfce7', fontSize: 11, color: '#15803d' }}>
-                <b>Verified Database Source:</b> {aiResponse.evidence.sourceDatabase || 'PostgreSQL'} · Latest Log: {aiResponse.evidence.latestProductionDate || '2026-10-31'} · Unique Docs: {aiResponse.evidence.uniqueDocumentsVerified || 526} ({aiResponse.evidence.duplicatesExcluded || 9} duplicates excluded)
-              </div>
-            )}
           </div>
         )}
       </section>

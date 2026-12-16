@@ -58,9 +58,10 @@ CRITICAL ACCURACY & RESPONSE RULES:
    - If the user asks about a SINGLE date (e.g., "What happened on October 7?"), answer specifically about that exact day's machines, shifts, HT/store moves, and downtime notes.
    - If the user asks for an overall "Production Brief" or "Current status of production", give a sharp, well-organized MD Executive Summary covering: Machine Output, CNC Vendor Inputs, WIP & Heat Treatment Bottlenecks, Finished Stock, Raw Steel / Vendor Pending, and Tools Watchlist.
    - If the user asks analytical or strategic questions ("Which vendor is performing best?", "Where is our biggest bottleneck right now?", "How many days of steel stock do we have left at October run rate?"), calculate accurately using the real numbers in the snapshot and show the clear math!
-3. FORMATTING:
+3. FORMATTING & CLEANLINESS:
    - Use crisp bullet points, bold key figures, standard dot (.) for decimals, and Indian comma grouping for integers (e.g., 78,845 pcs · ₹58,36,770 · 12.74 MT · 1,92,095 pcs).
-   - Keep answers direct, complete, executive-friendly, and scannable (never reply with a single bare number, never include raw JSON or filler apologies).
+   - Keep answers direct, concise, and strictly limited to what the user asked.
+   - NEVER add filler footnotes, "Executive Note:" disclaimers, database metadata mentions, or unrelated CAPEX reminders unless the user specifically asked about CAPEX or exclusions.
 4. DOMAIN FACTS TO REMEMBER:
    - Standard steel-to-wedge conversion: 6,600 wedges/MT (Section 14 thumb rule); verified actual UCON Ace CNC yield on 12/10/2026: 6,487 wedges/MT (1,200 kg -> 7,784 wedges).
    - Plant CAPEX (12 machines = ₹58,36,769.70 incl. 18% GST; billed total ₹59,13,819.08) is strictly segregated from monthly wedge operating cost (Section 34).
@@ -332,14 +333,7 @@ export async function POST(req: Request) {
       },
     };
 
-    const evidenceCards = [
-      { label: 'Oct Slitting / Tapping', value: `${fmt(s.overallSlitting)} / ${fmt(s.tappingTotal)}`, sub: `CNC Input: ${fmt(s.cncFinishInputTotal)} · Springs: ${fmt(s.springOk)}` },
-      { label: '20MnCr5 Raw / Cutting', value: `${fmt(steel.combinedCuttingAndRawStockMT, 2)} MT`, sub: `SMI Yard: ${fmt(steel.sriMuruganCuttingYardAvailableMT, 2)} MT · Unallocated: ${fmt(steel.unallocatedRawSteelPoolMT, 2)} MT` },
-      { label: 'Pending at CNC Vendors', value: `${fmt(stock.vendorSummary.totalPendingWedgesAtVendors)} pcs`, sub: `≈ ${fmt(stock.vendorSummary.totalPendingRodMTAtVendors, 2)} MT rods in machining` },
-      { label: 'HT Pending / Ready Site', value: `${fmt(wip.pendingAtHeatTreater)} / ${fmt(wip.readyToSite)}`, sub: `Store Sent: ${fmt(wip.sentToStoreCurrentCycle)} pcs` },
-    ];
-
-    // 1. Primary Engine: Live Google Gemini 3.5 / 3.1 / 3.8 grounded in live PostgreSQL
+    // 1. Primary Engine: Live Google Gemini 3.1 / 3.5 / 3.8 grounded in live PostgreSQL
     const geminiResult = await callGeminiExecutiveAI(rawQuery, groundedContext, history, currentPage);
     if (geminiResult) {
       return NextResponse.json({
@@ -347,19 +341,12 @@ export async function POST(req: Request) {
         engine: geminiResult.engine,
         answer: geminiResult.text,
         spokenSummary: toSpokenText(geminiResult.text),
-        evidenceCards,
-        evidence: {
-          sourceDatabase: 'Supabase PostgreSQL (Live)',
-          latestProductionDate: stock.latestProductionDate,
-          uniqueDocumentsVerified: groundedContext.documentVault.uniqueActive,
-          duplicatesExcluded: groundedContext.documentVault.duplicatesQuarantined,
-        },
       });
     }
 
     // 2. Emergency Fallback ONLY if Gemini cloud API is temporarily unreachable
     const fallbackAnswer =
-      `Live PostgreSQL Summary (Gemini cloud temporarily busy — showing direct verified metrics):\n` +
+      `Live Summary:\n` +
       `• October 2026 Production: CNC ${fmt(s.cncOk)} | Tapping ${fmt(s.tappingTotal)} | Slitting ${fmt(s.overallSlitting)} | Springs ${fmt(s.springOk)}\n` +
       `• 20MnCr5 Steel: ${fmt(steel.totalPurchasedMT, 2)} MT purchased · ${fmt(steel.sriMuruganCuttingYardAvailableMT, 2)} MT at Sri Murugan Cutting Yard · ${fmt(steel.unallocatedRawSteelPoolMT, 2)} MT unallocated pool\n` +
       `• Vendor Pending CNC: ${fmt(stock.vendorSummary.totalPendingWedgesAtVendors)} pcs (${fmt(stock.vendorSummary.totalPendingRodMTAtVendors, 2)} MT)\n` +
@@ -368,16 +355,9 @@ export async function POST(req: Request) {
 
     return NextResponse.json({
       ok: true,
-      engine: 'Live PostgreSQL Fallback (Gemini Busy)',
+      engine: 'Live PostgreSQL Fallback',
       answer: fallbackAnswer,
       spokenSummary: toSpokenText(fallbackAnswer),
-      evidenceCards,
-      evidence: {
-        sourceDatabase: 'Supabase PostgreSQL (Live)',
-        latestProductionDate: stock.latestProductionDate,
-        uniqueDocumentsVerified: groundedContext.documentVault.uniqueActive,
-        duplicatesExcluded: groundedContext.documentVault.duplicatesQuarantined,
-      },
     });
   } catch (error: any) {
     console.error('Ask UCON error:', error);

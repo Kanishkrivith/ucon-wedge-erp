@@ -350,42 +350,17 @@ export default function UconAiCopilot({
                 <div style={{ whiteSpace: 'pre-line' }}>{m.text}</div>
               )}
 
-              {m.evidenceCards && m.evidenceCards.length > 0 && (
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 10 }}>
-                  {m.evidenceCards.map((c, idx) => (
-                    <div
-                      key={idx}
-                      style={{
-                        background: '#f8fafc',
-                        border: '1px solid #dbeafe',
-                        borderRadius: 8,
-                        padding: '6px 8px',
-                      }}
-                    >
-                      <div style={{ fontSize: 9.5, fontWeight: 800, color: '#1e40af', textTransform: 'uppercase' }}>
-                        {c.label}
-                      </div>
-                      <div style={{ fontSize: 13, fontWeight: 900, color: '#0f172a', marginTop: 1 }}>{c.value}</div>
-                      <div style={{ fontSize: 9.5, color: '#475569', lineHeight: 1.25 }}>{c.sub}</div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {m.role === 'assistant' && (
+              {m.role === 'assistant' && m.id !== 'welcome' && (
                 <div
                   style={{
                     display: 'flex',
-                    justifyContent: 'space-between',
+                    justifyContent: 'flex-end',
                     alignItems: 'center',
                     marginTop: 8,
                     paddingTop: 6,
                     borderTop: '1px solid #f1f5f9',
-                    fontSize: 10,
-                    color: '#64748b',
                   }}
                 >
-                  <span>{m.engine ? `✓ ${m.engine}` : m.timestamp}</span>
                   <button
                     type="button"
                     onClick={() => speakText(m.id, m.spokenSummary || m.text)}
