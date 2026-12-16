@@ -1,6 +1,7 @@
 'use client';
 
 import { useERP, Stat } from '../_components/ModulePage';
+import { RobotIcon } from '../_components/UconAiCopilot';
 import Link from 'next/link';
 import { useState, useRef } from 'react';
 
@@ -189,13 +190,16 @@ export default function DashboardPage() {
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 10 }}>
           <div>
-            <div className="eyebrow" style={{ color: '#1d4ed8' }}>MD EXECUTIVE AI OPERATIONS AGENT · TYPE OR SPEAK BY VOICE AUDIO</div>
-            <h2 style={{ margin: '2px 0 0', fontSize: 19, color: 'var(--navy)' }}>
-              🤖 Ask UCON AI — Managing Director Production Brief &amp; Live Intelligence
+            <div className="eyebrow" style={{ color: '#1d4ed8' }}>UCON LIVE ERP INTELLIGENCE · TYPE OR SPEAK BY VOICE AUDIO</div>
+            <h2 style={{ margin: '2px 0 0', fontSize: 19, color: 'var(--navy)', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ display: 'inline-grid', placeItems: 'center', width: 28, height: 28, borderRadius: 8, background: '#0b2345', color: '#ffffff' }}>
+                <RobotIcon size={16} />
+              </span>
+              <span>AI Assistant — Live Production Brief &amp; Operations Query</span>
             </h2>
             <small className="muted">Tap the 🎙️ Microphone to ask by voice OR type any question about production, 20MnCr5 steel at Sri Murugan, vendor pending rods, heat treatment, tooling stock &amp; costing.</small>
           </div>
-          <span className="badge green">Live Grounded AI + Voice</span>
+          <span className="badge green">Live AI + Voice</span>
         </div>
 
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -236,7 +240,7 @@ export default function DashboardPage() {
             disabled={asking}
             onClick={() => handleAsk(question)}
           >
-            {asking ? 'Analyzing…' : 'Ask UCON AI'}
+            {asking ? 'Analyzing…' : 'Ask AI'}
           </button>
           <button
             type="button"
@@ -244,7 +248,7 @@ export default function DashboardPage() {
             style={{ padding: '0 14px', height: 46, borderRadius: 10, background: '#eff6ff', border: '1px solid #93c5fd', color: '#1e3a8a', fontWeight: 750 }}
             onClick={() => window.dispatchEvent(new CustomEvent('ucon-open-ai'))}
           >
-            Open Side Copilot →
+            Open AI Sidebar →
           </button>
         </div>
 

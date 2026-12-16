@@ -2,7 +2,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import UconAiCopilot from './_components/UconAiCopilot';
+import UconAiCopilot, { RobotIcon } from './_components/UconAiCopilot';
 
 const nav = [
   ['/dashboard', '⌂', 'Command Center'],
@@ -165,10 +165,10 @@ export default function ERPLayout({ children }: { children: React.ReactNode }) {
               type="button"
               className="header-ai-btn"
               onClick={() => setAiOpen(!aiOpen)}
-              title="Toggle UCON MD Executive AI Copilot (Type or Speak Audio)"
+              title="Toggle AI Assistant (Type or Speak Audio)"
             >
-              <span>🤖</span>
-              <span>{aiOpen ? 'Hide MD AI' : 'MD AI · 🎙️ Voice'}</span>
+              <RobotIcon size={16} />
+              <span>{aiOpen ? 'Close AI' : 'AI Assistant'}</span>
             </button>
             <div className="user-pill">
               <span>{user?.name || 'Staff User'}</span>
@@ -195,8 +195,8 @@ export default function ERPLayout({ children }: { children: React.ReactNode }) {
             className={`mobile-bottom-tab ${aiOpen ? 'active' : ''}`}
             onClick={() => setAiOpen(!aiOpen)}
           >
-            <span className="tab-icon">🤖</span>
-            <span className="tab-label">MD AI</span>
+            <span className="tab-icon" style={{ display: 'grid', placeItems: 'center' }}><RobotIcon size={16} /></span>
+            <span className="tab-label">AI Assistant</span>
           </button>
           <button
             className={`mobile-bottom-tab ${drawerOpen ? 'active' : ''}`}

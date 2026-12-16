@@ -121,17 +121,6 @@ export default function DailyProductionPage() {
     }
   }
 
-  function runProductionAiBrief() {
-    window.dispatchEvent(
-      new CustomEvent('ucon-open-ai', {
-        detail: {
-          query:
-            'Give Managing Director a complete live production brief for October 2026 including machine output, shifts, leaves/downtime, WIP bottlenecks, steel stock at Sri Murugan, vendor pending balances, and tools availability.',
-        },
-      })
-    );
-  }
-
   const sum = payload?.summary;
   const dt = payload?.dailyTotals;
   const days: any[] = payload?.days || [];
@@ -180,21 +169,6 @@ export default function DailyProductionPage() {
 
           <button className="primary" onClick={openNewEntry} style={{ padding: '9px 16px', borderRadius: 8 }}>
             + Log Day-In / Day-Out Entry
-          </button>
-
-          <button
-            className="ghost"
-            onClick={runProductionAiBrief}
-            style={{
-              padding: '9px 14px',
-              borderRadius: 8,
-              background: '#eff6ff',
-              border: '1px solid #93c5fd',
-              color: '#1e3a8a',
-              fontWeight: 700,
-            }}
-          >
-            🤖 MD AI Production Brief
           </button>
 
           <Link

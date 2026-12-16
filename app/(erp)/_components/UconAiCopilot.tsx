@@ -20,13 +20,37 @@ interface ChatMessage {
   timestamp: string;
 }
 
+export function RobotIcon({ size = 18 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      style={{ flexShrink: 0 }}
+    >
+      <path d="M12 8V4H8" />
+      <rect width="16" height="12" x="4" y="8" rx="3" />
+      <path d="M2 14h2" />
+      <path d="M20 14h2" />
+      <circle cx="9.5" cy="14" r="1" fill="currentColor" stroke="none" />
+      <circle cx="14.5" cy="14" r="1" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
 const QUICK_BRIEFS = [
-  { label: '📋 MD Production Brief', query: 'Give Managing Director a complete live production status brief including machine output, bottlenecks, steel stock, vendor pending balances, and tools.' },
-  { label: '⚖ Steel & Vendor Pending', query: 'What is our 20MnCr5 steel stock at Sri Murugan cutting yard and pending rod balance at each CNC vendor?' },
-  { label: '🔥 HT Pending & Store', query: 'Show Heat Treatment pending wedges at Unitherm & Techmat, Ready to Heat stock, Store dispatches, and Ready to Site stock.' },
-  { label: '🔧 Tools & Springs Stock', query: 'What is our live stock of slitting cutters, buttress taps, retaining springs, carbide inserts, and coolants?' },
-  { label: '📅 Leaves & Downtime', query: 'Summarize operator leaves, machine stops, holidays, and highest production days in October 2026.' },
-  { label: '🏭 CAPEX & Cost/Wedge', query: 'Give me total CAPEX machinery investment with GST and our current normalized cost per wedge.' },
+  { label: 'Production Brief', query: 'Give a complete live production status brief including machine output, bottlenecks, steel stock, vendor pending balances, and tools.' },
+  { label: 'Steel & Vendor Pending', query: 'What is our 20MnCr5 steel stock at Sri Murugan cutting yard and pending rod balance at each CNC vendor?' },
+  { label: 'HT Pending & Store', query: 'Show Heat Treatment pending wedges at Unitherm & Techmat, Ready to Heat stock, Store dispatches, and Ready to Site stock.' },
+  { label: 'Tools & Springs Stock', query: 'What is our live stock of slitting cutters, buttress taps, retaining springs, carbide inserts, and coolants?' },
+  { label: 'Leaves & Downtime', query: 'Summarize operator leaves, machine stops, holidays, and highest production days in October 2026.' },
+  { label: 'CAPEX & Cost/Wedge', query: 'Give me total CAPEX machinery investment with GST and our current normalized cost per wedge.' },
 ];
 
 export default function UconAiCopilot({
@@ -42,11 +66,11 @@ export default function UconAiCopilot({
       id: 'welcome',
       role: 'assistant',
       text:
-        'Welcome to UCON Executive AI Copilot.\n' +
+        'Welcome to UCON AI Assistant.\n' +
         '• Type any question OR tap the 🎙️ Microphone button to ask by voice.\n' +
         '• Grounded 100% in live PostgreSQL: Daily Machine Production (Oct 2026 + live), 20MnCr5 Cutting Yard Stock, CNC Vendor Pending Rods, Heat Treatment, Tools/Springs, CAPEX & Costing.',
       spokenSummary:
-        'Welcome to UCON Executive AI Copilot. Tap the microphone to ask any production, stock, vendor, or costing question by voice.',
+        'Welcome to UCON AI Assistant. Tap the microphone to ask any production, stock, vendor, or costing question by voice.',
       engine: 'Live PostgreSQL Grounded',
       timestamp: 'Ready',
     },
@@ -263,24 +287,24 @@ export default function UconAiCopilot({
           type="button"
           className="ai-edge-tab"
           onClick={() => onToggle(true)}
-          title="Open UCON MD Executive AI Copilot (Text & Voice Audio)"
+          title="Open AI Assistant (Type or Speak Audio)"
         >
-          <span style={{ fontSize: 18 }}>🤖</span>
-          <span className="ai-tab-vertical">MD AI · VOICE</span>
-          <span style={{ fontSize: 14 }}>🎙️</span>
+          <RobotIcon size={18} />
+          <span className="ai-tab-vertical">AI ASSISTANT</span>
         </button>
       )}
 
-      {/* Right-Side Persistent AI Copilot Toolbar Drawer */}
-      <aside className={`ai-copilot-drawer ${open ? 'open' : ''}`} aria-label="UCON MD Executive AI Copilot">
+      {/* Right-Side Persistent AI Assistant Toolbar Drawer */}
+      <aside className={`ai-copilot-drawer ${open ? 'open' : ''}`} aria-label="UCON AI Assistant">
         {/* Header */}
         <div className="ai-copilot-head">
           <div>
             <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '1.2px', color: '#93c5fd', textTransform: 'uppercase' }}>
-              UCON MANAGING DIRECTOR COPILOT
+              UCON LIVE ERP INTELLIGENCE
             </div>
-            <div style={{ fontSize: 15, fontWeight: 850, display: 'flex', alignItems: 'center', gap: 6, marginTop: 2 }}>
-              <span>🤖 UCON Executive AI</span>
+            <div style={{ fontSize: 15, fontWeight: 850, display: 'flex', alignItems: 'center', gap: 7, marginTop: 2 }}>
+              <RobotIcon size={18} />
+              <span>AI Assistant</span>
               <span
                 style={{
                   fontSize: 9.5,
@@ -439,8 +463,9 @@ export default function UconAiCopilot({
           ))}
 
           {loading && (
-            <div className="ai-msg-bot" style={{ color: '#1d4ed8', fontWeight: 700 }}>
-              🤖 Querying live Supabase PostgreSQL &amp; preparing executive brief…
+            <div className="ai-msg-bot" style={{ color: '#1d4ed8', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 7 }}>
+              <RobotIcon size={15} />
+              <span>Querying live PostgreSQL &amp; preparing answer…</span>
             </div>
           )}
         </div>
