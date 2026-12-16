@@ -47,7 +47,7 @@ export async function GET(req: Request) {
     await ensureOverheadsTable();
 
     const url = new URL(req.url);
-    const period = url.searchParams.get('period') || 'SINCE_APR_2025';
+    const period = url.searchParams.get('period') || 'FROM_FIRST_MACHINE';
 
     const [inwRes, outRes, expRes, recRes, dmpRes, ovhRes, capexRes] = await Promise.all([
       pool.query(`
@@ -101,7 +101,14 @@ export async function GET(req: Request) {
         GROUP BY month_key
       `),
       pool.query(`SELECT * FROM monthly_fixed_overheads ORDER BY month_key ASC`),
-      pool.query(`SELECT COUNT(*)::int AS cnt, COALESCE(SUM(total_cost), 0)::numeric AS total_capex FROM machines`),
+      pool.query(`
+        SELECT
+          COUNT(*)::int AS cnt,
+          COALESCE(SUM(total_cost), 0)::numeric AS total_capex,
+          MIN(po_date)::text AS first_machine_po_date,
+          MIN(invoice_date)::text AS first_machine_invoice_date
+        FROM machines
+      `),
     ]);
 
     interface MonthRow {
@@ -139,7 +146,7 @@ export async function GET(req: Request) {
 
     const map = new Map<string, MonthRow>();
     const ensureM = (ym: string | null): MonthRow | null => {
-      if (!ym || !/^\d{4}-\d{2}$/.test(ym) || ym < '2024-04' || ym > '2027-03') return null;
+      if (!ym || !/^\d{4}-\d{2}$/.test(ym) || ym < '2023-04' || ym > '2028-03') return null;
       if (!map.has(ym)) {
         map.set(ym, {
           month: ym,
@@ -176,6 +183,23 @@ export async function GET(req: Request) {
       }
       return map.get(ym)!;
     };
+
+    // Pre-populate continuous monthly calendar from Apr 2023 through latest active month (e.g. Dec 2026)
+    // so every Financial Year (FY 2023-24, FY 2024-25, FY 2025-26, FY 2026-27) has complete rows ready for Labor/Rent entry!
+    const nowYm = new Date().toISOString().slice(0, 7);
+    const endYm = nowYm > '2026-11' ? nowYm : '2026-11';
+    {
+      let y = 2023;
+      let m = 4;
+      while (`${y}-${String(m).padStart(2, '0')}` <= endYm) {
+        ensureM(`${y}-${String(m).padStart(2, '0')}`);
+        m += 1;
+        if (m > 12) {
+          m = 1;
+          y += 1;
+        }
+      }
+    }
 
     // Track steel invoice numbers already recorded in inward_registry to guarantee ZERO double counting
     const steelInvoicesInInward = new Set<string>();
@@ -367,13 +391,32 @@ export async function GET(req: Request) {
         };
       });
 
-    // Period filtering
+    // First machine milestone anchors from PostgreSQL `machines`
+    const firstMachinePoDate = capexRes.rows[0]?.first_machine_po_date || '2024-04-01';
+    const firstMachineInvDate = capexRes.rows[0]?.first_machine_invoice_date || '2024-07-06';
+    const firstMachineMonth = firstMachinePoDate.slice(0, 7); // '2024-04'
+
+    // Compute +6 months commissioning start ('2024-10') and -6 months pre-setup ('2023-10')
+    const addMonths = (ym: string, delta: number) => {
+      const [yy, mm] = ym.split('-').map(Number);
+      const dt = new Date(Date.UTC(yy, mm - 1 + delta, 1));
+      return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
+    };
+    const sixMonthsAfterFirstMachine = addMonths(firstMachineMonth, 6); // '2024-10'
+    const sixMonthsBeforeFirstMachine = addMonths(firstMachineMonth, -6); // '2023-10'
+
+    // Period filtering — starts from FY 2023-24 with machine-milestone presets + individual Financial Years
     const filterByPeriod = (rows: typeof allFinalized, p: string) => {
+      if (p === 'FY2023_24') return rows.filter((r) => r.month >= '2023-04' && r.month <= '2024-03');
+      if (p === 'FY2024_25') return rows.filter((r) => r.month >= '2024-04' && r.month <= '2025-03');
       if (p === 'FY2025_26') return rows.filter((r) => r.month >= '2025-04' && r.month <= '2026-03');
       if (p === 'FY2026_27') return rows.filter((r) => r.month >= '2026-04' && r.month <= '2027-03');
-      if (p === 'ALL_TIME') return rows;
-      // Default: SINCE_APR_2025 (April 2025 to Present)
-      return rows.filter((r) => r.month >= '2025-04');
+      if (p === 'PLUS_6M_FIRST_MACHINE') return rows.filter((r) => r.month >= sixMonthsAfterFirstMachine);
+      if (p === 'MINUS_6M_FIRST_MACHINE') return rows.filter((r) => r.month >= sixMonthsBeforeFirstMachine);
+      if (p === 'SINCE_APR_2025') return rows.filter((r) => r.month >= '2025-04');
+      if (p === 'ALL_SINCE_2023') return rows.filter((r) => r.month >= '2023-04');
+      // Default: FROM_FIRST_MACHINE (April 2024 — 1st machine purchase date to Present)
+      return rows.filter((r) => r.month >= firstMachineMonth);
     };
 
     const aggregate = (rows: typeof allFinalized) => {
@@ -452,6 +495,8 @@ export async function GET(req: Request) {
     };
 
     const filteredMonths = filterByPeriod(allFinalized, period);
+    const fy2324Summary = aggregate(filterByPeriod(allFinalized, 'FY2023_24'));
+    const fy2425Summary = aggregate(filterByPeriod(allFinalized, 'FY2024_25'));
     const fy2526Summary = aggregate(filterByPeriod(allFinalized, 'FY2025_26'));
     const fy2627Summary = aggregate(filterByPeriod(allFinalized, 'FY2026_27'));
     const selectedTotals = aggregate(filteredMonths);
@@ -461,7 +506,17 @@ export async function GET(req: Request) {
       period,
       months: filteredMonths,
       totals: selectedTotals,
+      milestones: {
+        firstMachinePoDate,
+        firstMachineInvoiceDate: firstMachineInvDate,
+        firstMachineMonth,
+        sixMonthsAfterFirstMachine,
+        sixMonthsBeforeFirstMachine,
+        firstMachineName: 'Slitting #1 (Accurate) & Tapping #1 (ReForm)',
+      },
       fyComparison: {
+        fy2324: fy2324Summary,
+        fy2425: fy2425Summary,
         fy2526: fy2526Summary,
         fy2627: fy2627Summary,
       },

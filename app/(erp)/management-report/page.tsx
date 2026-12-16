@@ -18,14 +18,28 @@ function fmtLakhs(v: any): string {
 }
 
 const PERIOD_OPTIONS = [
-  { key: 'SINCE_APR_2025', label: 'Apr 2025 – Present' },
-  { key: 'FY2025_26', label: 'FY 2025–26 (Apr 25–Mar 26)' },
-  { key: 'FY2026_27', label: 'FY 2026–27 (Apr 26–Now)' },
-  { key: 'ALL_TIME', label: 'All-Time (Apr 2024–Now)' },
+  { key: 'FROM_FIRST_MACHINE', label: 'From 1st Machine Purchase (Apr 2024 – Present)', group: 'Timeline' },
+  { key: 'PLUS_6M_FIRST_MACHINE', label: '6 Months After 1st Machine (Oct 2024 – Present)', group: 'Timeline' },
+  { key: 'MINUS_6M_FIRST_MACHINE', label: '6 Months Before 1st Machine (Oct 2023 – Present)', group: 'Timeline' },
+  { key: 'ALL_SINCE_2023', label: 'Complete History (FY 2023–24 to Present)', group: 'Timeline' },
+  { key: 'FY2023_24', label: 'FY 2023–24 (Apr 2023 – Mar 2024)', group: 'Financial Year' },
+  { key: 'FY2024_25', label: 'FY 2024–25 (Apr 2024 – Mar 2025)', group: 'Financial Year' },
+  { key: 'FY2025_26', label: 'FY 2025–26 (Apr 2025 – Mar 2026)', group: 'Financial Year' },
+  { key: 'FY2026_27', label: 'FY 2026–27 (Apr 2026 – Mar 2027)', group: 'Financial Year' },
+];
+
+const QUICK_FY_TABS = [
+  { key: 'ALL_SINCE_2023', label: 'All (2023–Now)' },
+  { key: 'FROM_FIRST_MACHINE', label: '1st Machine (Apr 24–Now)' },
+  { key: 'PLUS_6M_FIRST_MACHINE', label: '+6 Mo Post-Machine (Oct 24–Now)' },
+  { key: 'FY2023_24', label: 'FY 2023–24' },
+  { key: 'FY2024_25', label: 'FY 2024–25' },
+  { key: 'FY2025_26', label: 'FY 2025–26' },
+  { key: 'FY2026_27', label: 'FY 2026–27' },
 ];
 
 export default function ManagementReportPage() {
-  const [period, setPeriod] = useState<string>('SINCE_APR_2025');
+  const [period, setPeriod] = useState<string>('FROM_FIRST_MACHINE');
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string>('');
@@ -167,6 +181,9 @@ export default function ManagementReportPage() {
 
   const months: any[] = data?.months || [];
   const totals = data?.totals;
+  const milestones = data?.milestones;
+  const fy2324 = data?.fyComparison?.fy2324;
+  const fy2425 = data?.fyComparison?.fy2425;
   const fy2526 = data?.fyComparison?.fy2526;
   const fy2627 = data?.fyComparison?.fy2627;
   const capexRef = data?.excludedCapexReference;
@@ -233,26 +250,77 @@ export default function ManagementReportPage() {
         </div>
       </div>
 
-      {/* Period Filter Tabs */}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
-        {PERIOD_OPTIONS.map((opt) => (
-          <button
-            key={opt.key}
-            type="button"
-            onClick={() => setPeriod(opt.key)}
-            style={{
-              padding: '8px 15px',
-              borderRadius: 9,
-              fontSize: 12.5,
-              fontWeight: 800,
-              border: period === opt.key ? '1.5px solid #0b2345' : '1px solid #cbd5e1',
-              background: period === opt.key ? '#0b2345' : '#ffffff',
-              color: period === opt.key ? '#ffffff' : '#1e293b',
-            }}
-          >
-            {opt.label}
-          </button>
-        ))}
+      {/* Financial Year Dropdown + Quick Window Tabs + Machine Milestone Reference */}
+      <div
+        className="panel"
+        style={{
+          marginBottom: 16,
+          padding: '12px 16px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 10,
+          background: '#f8fafc',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <label style={{ fontSize: 12, fontWeight: 800, color: '#0b2345', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span>Financial Year / Period:</span>
+              <select
+                value={period}
+                onChange={(e) => setPeriod(e.target.value)}
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: 8,
+                  border: '1.5px solid #0b2345',
+                  fontWeight: 800,
+                  fontSize: 12.5,
+                  background: '#ffffff',
+                  color: '#0b2345',
+                  minWidth: 290,
+                }}
+              >
+                <optgroup label="Plant Milestones & Full Timeline">
+                  {PERIOD_OPTIONS.filter((o) => o.group === 'Timeline').map((opt) => (
+                    <option key={opt.key} value={opt.key}>{opt.label}</option>
+                  ))}
+                </optgroup>
+                <optgroup label="Individual Financial Years (Since 2023)">
+                  {PERIOD_OPTIONS.filter((o) => o.group === 'Financial Year').map((opt) => (
+                    <option key={opt.key} value={opt.key}>{opt.label}</option>
+                  ))}
+                </optgroup>
+              </select>
+            </label>
+          </div>
+
+          <div style={{ fontSize: 11.5, color: '#334155', fontWeight: 600 }}>
+            🏭 <b>1st Machine PO:</b> {milestones?.firstMachinePoDate || '2024-04-01'} ({milestones?.firstMachineName || 'Slitting #1 & Tapping #1'}) ·{' '}
+            <b>1st Invoice:</b> {milestones?.firstMachineInvoiceDate || '2024-07-06'} ·{' '}
+            <b>+6 Mo Window:</b> {milestones?.sixMonthsAfterFirstMachine || '2024-10'}
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {QUICK_FY_TABS.map((opt) => (
+            <button
+              key={opt.key}
+              type="button"
+              onClick={() => setPeriod(opt.key)}
+              style={{
+                padding: '6px 12px',
+                borderRadius: 8,
+                fontSize: 11.5,
+                fontWeight: 800,
+                border: period === opt.key ? '1.5px solid #0b2345' : '1px solid #cbd5e1',
+                background: period === opt.key ? '#0b2345' : '#ffffff',
+                color: period === opt.key ? '#ffffff' : '#1e293b',
+              }}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Inline Monthly Labor, Factory Rent & Overheads Entry Drawer (Ready for Tomorrow's Upload!) */}
@@ -438,70 +506,83 @@ export default function ManagementReportPage() {
         </div>
       </div>
 
-      {/* FY 2025-26 vs FY 2026-27 Year-over-Year Executive Comparison Strip */}
+      {/* All 4 Financial Years Side-by-Side Comparison Strip (FY 2023-24 to FY 2026-27) */}
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
-          gap: 14,
+          gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+          gap: 12,
           marginBottom: 18,
         }}
       >
-        <div className="panel" style={{ border: '1px solid #cbd5e1', background: '#ffffff' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-            <div>
-              <div className="eyebrow" style={{ color: '#475569' }}>PRIOR FINANCIAL YEAR (12 MONTHS)</div>
-              <h2 style={{ margin: 0, fontSize: 16 }}>FY 2025–26 (Apr 2025 – Mar 2026)</h2>
+        {[
+          {
+            key: 'FY2023_24',
+            fy: 'FY 2023–24',
+            span: 'Apr 2023 – Mar 2024',
+            tag: 'Unit Setup',
+            sum: fy2324,
+            highlight: false,
+          },
+          {
+            key: 'FY2024_25',
+            fy: 'FY 2024–25',
+            span: 'Apr 2024 – Mar 2025',
+            tag: '1st Machines & Trials',
+            sum: fy2425,
+            highlight: false,
+          },
+          {
+            key: 'FY2025_26',
+            fy: 'FY 2025–26',
+            span: 'Apr 2025 – Mar 2026',
+            tag: 'Ramp-Up Year',
+            sum: fy2526,
+            highlight: false,
+          },
+          {
+            key: 'FY2026_27',
+            fy: 'FY 2026–27 (YTD)',
+            span: 'Apr 2026 – Present',
+            tag: yoyProdMultiple ? `${yoyProdMultiple}× vs FY 25–26` : 'Full Scale',
+            sum: fy2627,
+            highlight: true,
+          },
+        ].map((card) => (
+          <div
+            key={card.key}
+            onClick={() => setPeriod(card.key)}
+            className="panel"
+            style={{
+              cursor: 'pointer',
+              padding: 14,
+              border: period === card.key ? '2px solid #0b2345' : card.highlight ? '1.5px solid #93c5fd' : '1px solid #cbd5e1',
+              background: card.highlight ? 'linear-gradient(180deg, #ffffff 0%, #eff6ff 100%)' : '#ffffff',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <div>
+                <div style={{ fontSize: 10, fontWeight: 800, color: '#64748b' }}>{card.span}</div>
+                <h2 style={{ margin: 0, fontSize: 15, color: '#0b2345' }}>{card.fy}</h2>
+              </div>
+              <span className={`badge ${card.highlight ? 'green' : ''}`} style={{ fontSize: 10 }}>
+                {card.tag}
+              </span>
             </div>
-            <span className="badge">Ramp-Up Year</span>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <div style={{ background: card.highlight ? '#ffffff' : '#f8fafc', padding: 8, borderRadius: 7, border: '1px solid #e2e8f0' }}>
+                <div style={{ fontSize: 9.5, fontWeight: 800, color: '#475569' }}>PRODUCED</div>
+                <div style={{ fontSize: 16, fontWeight: 900, color: '#1d4ed8' }}>{fmt(card.sum?.productionCompletedPcs)}</div>
+                <div style={{ fontSize: 10, color: '#64748b' }}>Store: {fmt(card.sum?.storeDispatchedPcs)}</div>
+              </div>
+              <div style={{ background: card.highlight ? '#ffffff' : '#f8fafc', padding: 8, borderRadius: 7, border: '1px solid #e2e8f0' }}>
+                <div style={{ fontSize: 9.5, fontWeight: 800, color: '#475569' }}>INPUT INV.</div>
+                <div style={{ fontSize: 16, fontWeight: 900, color: '#15803d' }}>{fmtLakhs(card.sum?.totalOperatingInvestment)}</div>
+                <div style={{ fontSize: 10, color: '#64748b' }}>Steel: {fmt(card.sum?.steelMT, 2)} MT</div>
+              </div>
+            </div>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
-            <div style={{ background: '#f8fafc', padding: 10, borderRadius: 8 }}>
-              <div style={{ fontSize: 10, fontWeight: 800, color: '#64748b' }}>WEDGES PRODUCED</div>
-              <div style={{ fontSize: 18, fontWeight: 900, color: '#0f172a', marginTop: 2 }}>{fmt(fy2526?.productionCompletedPcs)}</div>
-              <div style={{ fontSize: 10.5, color: '#64748b' }}>Avg {fmt(fy2526?.avgMonthlyProduction)}/mo</div>
-            </div>
-            <div style={{ background: '#f8fafc', padding: 10, borderRadius: 8 }}>
-              <div style={{ fontSize: 10, fontWeight: 800, color: '#64748b' }}>OPERATING INV.</div>
-              <div style={{ fontSize: 18, fontWeight: 900, color: '#15803d', marginTop: 2 }}>{fmtLakhs(fy2526?.totalOperatingInvestment)}</div>
-              <div style={{ fontSize: 10.5, color: '#64748b' }}>Steel: {fmt(fy2526?.steelMT, 2)} MT</div>
-            </div>
-            <div style={{ background: '#f8fafc', padding: 10, borderRadius: 8 }}>
-              <div style={{ fontSize: 10, fontWeight: 800, color: '#64748b' }}>STORE DISPATCHED</div>
-              <div style={{ fontSize: 18, fontWeight: 900, color: '#0f766e', marginTop: 2 }}>{fmt(fy2526?.storeDispatchedPcs)}</div>
-              <div style={{ fontSize: 10.5, color: '#64748b' }}>Cost: ₹{fmt(fy2526?.weightedNormalizedCostPerWedge, 2)}/pc</div>
-            </div>
-          </div>
-        </div>
-
-        <div className="panel" style={{ border: '1.5px solid #93c5fd', background: 'linear-gradient(180deg, #ffffff 0%, #eff6ff 100%)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-            <div>
-              <div className="eyebrow" style={{ color: '#1d4ed8' }}>CURRENT FINANCIAL YEAR (YTD)</div>
-              <h2 style={{ margin: 0, fontSize: 16 }}>FY 2026–27 (Apr 2026 – Present)</h2>
-            </div>
-            {yoyProdMultiple && (
-              <span className="badge green" style={{ fontSize: 11 }}>{yoyProdMultiple}× Output vs FY 25–26</span>
-            )}
-          </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
-            <div style={{ background: '#ffffff', padding: 10, borderRadius: 8, border: '1px solid #bfdbfe' }}>
-              <div style={{ fontSize: 10, fontWeight: 800, color: '#1e40af' }}>WEDGES PRODUCED</div>
-              <div style={{ fontSize: 18, fontWeight: 900, color: '#1d4ed8', marginTop: 2 }}>{fmt(fy2627?.productionCompletedPcs)}</div>
-              <div style={{ fontSize: 10.5, color: '#475569' }}>Avg {fmt(fy2627?.avgMonthlyProduction)}/mo</div>
-            </div>
-            <div style={{ background: '#ffffff', padding: 10, borderRadius: 8, border: '1px solid #bfdbfe' }}>
-              <div style={{ fontSize: 10, fontWeight: 800, color: '#166534' }}>OPERATING INV.</div>
-              <div style={{ fontSize: 18, fontWeight: 900, color: '#15803d', marginTop: 2 }}>{fmtLakhs(fy2627?.totalOperatingInvestment)}</div>
-              <div style={{ fontSize: 10.5, color: '#475569' }}>Steel: {fmt(fy2627?.steelMT, 2)} MT</div>
-            </div>
-            <div style={{ background: '#ffffff', padding: 10, borderRadius: 8, border: '1px solid #bfdbfe' }}>
-              <div style={{ fontSize: 10, fontWeight: 800, color: '#0f766e' }}>STORE DISPATCHED</div>
-              <div style={{ fontSize: 18, fontWeight: 900, color: '#0f766e', marginTop: 2 }}>{fmt(fy2627?.storeDispatchedPcs)}</div>
-              <div style={{ fontSize: 10.5, color: '#475569' }}>Peak: {fy2627?.peakMonth ? fmt(fy2627.peakMonth.pcs) : '—'}</div>
-            </div>
-          </div>
-        </div>
+        ))}
       </div>
 
       {/* Visual Analytics Row: Dual Bar Chart + Cost Mix */}
