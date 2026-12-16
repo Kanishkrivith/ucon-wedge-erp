@@ -555,6 +555,15 @@ export default function DashboardPage() {
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <Link
+              href="/management-report"
+              className="ghost"
+              style={{ padding: '16px', display: 'grid', gap: 4, textAlign: 'left', borderRadius: 10, border: '1.5px solid #5eead4', background: '#f0fdfa', gridColumn: '1 / -1' }}
+            >
+              <b style={{ fontSize: 14, color: '#0f766e' }}>📊 FY Production Output &amp; Operating Investment (Apr 2025 – Present)</b>
+              <span style={{ fontSize: 11, color: '#115e59' }}>Month-by-month completed wedges vs. raw steel, job-work, tooling, labor &amp; factory rent (CAPEX excluded)</span>
+            </Link>
+
+            <Link
               href="/production"
               className="ghost"
               style={{ padding: '16px', display: 'grid', gap: 4, textAlign: 'left', borderRadius: 10, border: '1px solid #93c5fd', background: '#eff6ff' }}

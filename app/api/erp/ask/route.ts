@@ -164,7 +164,7 @@ export async function POST(req: Request) {
     }
 
     // Load complete live ERP database snapshot in parallel
-    const [stock, octProd, machinesRes, expRes, docsRes, recentHeatLotsRes, vendorRatesRes] = await Promise.all([
+    const [stock, octProd, machinesRes, expRes, docsRes, recentHeatLotsRes, vendorRatesRes, overheadsRes, fyMonthlyRes] = await Promise.all([
       computeLiveStockSnapshot(),
       getDailyProductionMonthData('2026-10'),
       pool.query(`
@@ -184,7 +184,7 @@ export async function POST(req: Request) {
         WHERE COALESCE(d.is_duplicate, false) = false
         GROUP BY 1
         ORDER BY 1 DESC
-        LIMIT 8
+        LIMIT 12
       `),
       pool.query(`
         SELECT
@@ -208,6 +208,23 @@ export async function POST(req: Request) {
         JOIN vendors v ON v.id = vr.vendor_id
         ORDER BY vr.effective_from DESC NULLS LAST
         LIMIT 15
+      `),
+      pool.query(`
+        SELECT month_key, labor_wages, factory_rent, electricity_power, admin_misc, headcount, notes
+        FROM monthly_fixed_overheads
+        ORDER BY month_key DESC
+      `).catch(() => ({ rows: [] as any[] })),
+      pool.query(`
+        SELECT
+          to_char(entry_date, 'YYYY-MM') AS ym,
+          ROUND(COALESCE(SUM(CASE WHEN flow_stage = 'RAW_MATERIAL_STEEL' THEN qty_in_ton ELSE 0 END), 0)::numeric, 2) AS steel_mt,
+          ROUND(COALESCE(SUM(CASE WHEN flow_stage = 'RAW_MATERIAL_STEEL' THEN invoice_amount ELSE 0 END), 0)::numeric, 0) AS steel_spend,
+          ROUND(COALESCE(SUM(CASE WHEN flow_stage = 'CNC_WEDGES_INWARD' THEN qty ELSE 0 END), 0)::numeric, 0) AS cnc_in_pcs,
+          ROUND(COALESCE(SUM(CASE WHEN flow_stage = 'HEAT_TREATMENT_INWARD' THEN qty ELSE 0 END), 0)::numeric, 0) AS ht_in_pcs
+        FROM inward_registry
+        WHERE entry_date >= '2025-04-01'
+        GROUP BY 1
+        ORDER BY 1 ASC
       `),
     ]);
 
@@ -317,6 +334,8 @@ export async function POST(req: Request) {
       },
       vendorRatesHistory: vendorRatesRes.rows,
       recentMonthlyOpex: expRes.rows,
+      monthlyFixedOverheadsLaborAndRent: overheadsRes.rows,
+      financialYearMonthlySinceApr2025: fyMonthlyRes.rows,
       recentHeatLots: recentHeatLotsRes.rows,
       unitCostBenchmarkINR: {
         rawSteelPerWedge: 10.83,
