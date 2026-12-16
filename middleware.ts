@@ -10,7 +10,7 @@ export function middleware(req: NextRequest) {
     path.startsWith('/register') ||
     path.startsWith('/forgot-password') ||
     path.startsWith('/reset-password');
-  const isApiAuth = path.startsWith('/api/auth');
+  const isApiAuth = path.startsWith('/api/auth') || path.startsWith('/api/health');
   const isStatic = path.startsWith('/_next') || path.startsWith('/favicon') || path.startsWith('/manifest.json');
 
   if (isStatic || isApiAuth) {
