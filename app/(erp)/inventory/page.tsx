@@ -166,7 +166,7 @@ export default function InventoryStockBalancePage() {
             {loading ? '…' : `${fmt(steel?.sriMuruganCuttingYardAvailableMT, 2)} MT`}
           </div>
           <div className="stat-sub">
-            + <b>{fmt(steel?.unallocatedRawSteelPoolMT, 2)} MT</b> Oct 6 NG Sales pool = <b>{fmt(steel?.combinedCuttingAndRawStockMT, 2)} MT</b>
+            + <b>{fmt(steel?.unallocatedRawSteelPoolMT, 2)} MT</b> unallocated raw steel pool = <b>{fmt(steel?.combinedCuttingAndRawStockMT, 2)} MT</b>
           </div>
         </div>
 
@@ -328,7 +328,7 @@ export default function InventoryStockBalancePage() {
               <div style={{ fontSize: 10.5, color: '#475569' }}>Received 67.52 MT − SMI CNC − Redistributed Rods</div>
             </div>
             <div style={{ padding: 10, background: '#f0fdf4', borderRadius: 8, border: '1px solid #bbf7d0' }}>
-              <div style={{ fontSize: 10.5, fontWeight: 800, color: '#15803d' }}>UNALLOCATED RAW STEEL POOL (OCT 6 NG)</div>
+              <div style={{ fontSize: 10.5, fontWeight: 800, color: '#15803d' }}>UNALLOCATED RAW STEEL POOL (INCL. OCT 6 NG 20.5T)</div>
               <div style={{ fontSize: 20, fontWeight: 900, color: '#14532d' }}>{fmt(steel?.unallocatedRawSteelPoolMT, 3)} MT</div>
               <div style={{ fontSize: 10.5, color: '#475569' }}>Available for cutting allocation (~{fmt((steel?.unallocatedRawSteelPoolMT || 0) * 6600)} wedges)</div>
             </div>

@@ -1,9 +1,10 @@
 'use client';
 
 import { useERP, Stat } from '../_components/ModulePage';
-import { RobotIcon } from '../_components/UconAiCopilot';
+import { RobotIcon, FormattedAiText } from '../_components/UconAiCopilot';
+import { useGeminiVoiceInput } from '../_components/useGeminiVoiceInput';
 import Link from 'next/link';
-import { useState, useRef } from 'react';
+import { useState, useRef, useCallback } from 'react';
 
 const PRESET_QUERIES = [
   'What is the current status of production?',
@@ -30,10 +31,29 @@ export default function DashboardPage() {
   const [question, setQuestion] = useState('');
   const [asking, setAsking] = useState(false);
   const [aiResponse, setAiResponse] = useState<any>(null);
-  const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
-  const [voiceErr, setVoiceErr] = useState('');
-  const recRef = useRef<any>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const onVoiceFinal = useCallback((txt: string) => {
+    setQuestion(txt);
+    setTimeout(() => inputRef.current?.focus(), 60);
+  }, []);
+
+  const onVoiceInterim = useCallback((draft: string) => {
+    setQuestion(draft);
+  }, []);
+
+  const {
+    recording,
+    transcribing,
+    seconds,
+    voiceError,
+    setVoiceError,
+    toggleRecording,
+  } = useGeminiVoiceInput({
+    onTranscript: onVoiceFinal,
+    onInterim: onVoiceInterim,
+  });
 
   function speakBrief(text: string) {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -55,13 +75,13 @@ export default function DashboardPage() {
     window.speechSynthesis.speak(u);
   }
 
-  async function handleAsk(queryText: string, viaVoice = false) {
+  async function handleAsk(queryText: string) {
     const q = queryText || question;
-    if (!q.trim()) return;
+    if (!q.trim() || asking || recording || transcribing) return;
 
     setAsking(true);
     setAiResponse(null);
-    setVoiceErr('');
+    setVoiceError('');
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
       setSpeaking(false);
@@ -75,57 +95,11 @@ export default function DashboardPage() {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to get answer');
-      setAiResponse({ question: q, viaVoice, ...data });
-      if (viaVoice && (data.spokenSummary || data.answer)) {
-        speakBrief(data.spokenSummary || data.answer);
-      }
+      setAiResponse({ question: q, ...data });
     } catch (err: any) {
       setAiResponse({ question: q, answer: `Error: ${err.message}` });
     } finally {
       setAsking(false);
-    }
-  }
-
-  function toggleVoiceMic() {
-    setVoiceErr('');
-    if (listening && recRef.current) {
-      recRef.current.stop();
-      setListening(false);
-      return;
-    }
-    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SR) {
-      setVoiceErr('Voice audio requires Chrome, Edge, or Safari.');
-      return;
-    }
-    try {
-      const rec = new SR();
-      rec.lang = 'en-IN';
-      rec.continuous = false;
-      rec.interimResults = true;
-      let latest = '';
-      rec.onstart = () => setListening(true);
-      rec.onresult = (ev: any) => {
-        let txt = '';
-        for (let i = ev.resultIndex; i < ev.results.length; i++) {
-          txt += ev.results[i][0]?.transcript || '';
-        }
-        latest = txt.trim();
-        setQuestion(latest);
-      };
-      rec.onerror = (ev: any) => {
-        setListening(false);
-        if (ev.error === 'not-allowed') setVoiceErr('Microphone permission blocked. Allow mic in browser address bar.');
-      };
-      rec.onend = () => {
-        setListening(false);
-        if (latest.length > 1) handleAsk(latest, true);
-      };
-      recRef.current = rec;
-      rec.start();
-    } catch (e: any) {
-      setListening(false);
-      setVoiceErr(e.message || 'Microphone failed to start.');
     }
   }
 
@@ -197,36 +171,40 @@ export default function DashboardPage() {
               </span>
               <span>AI Assistant — Live Production Brief &amp; Operations Query</span>
             </h2>
-            <small className="muted">Tap the 🎙️ Microphone to ask by voice OR type any question about production, 20MnCr5 steel at Sri Murugan, vendor pending rods, heat treatment, tooling stock &amp; costing.</small>
+            <small className="muted">Tap 🎙️ to record your voice, tap ⏹ Stop so Gemini transcribes cleanly into the box, review/edit if needed, then click <b>Ask AI</b>.</small>
           </div>
-          <span className="badge green">Live AI + Voice</span>
+          <span className="badge green">Google Gemini AI + Voice</span>
         </div>
 
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <button
             type="button"
-            className={`ai-mic-btn ${listening ? 'listening' : ''}`}
-            onClick={toggleVoiceMic}
-            title={listening ? 'Stop Listening' : 'Tap to Speak Your Question by Voice (Audio)'}
+            className={`ai-mic-btn ${recording ? 'listening' : ''}`}
+            disabled={transcribing || asking}
+            onClick={toggleRecording}
+            title={recording ? 'Stop Recording & Transcribe with Gemini' : 'Tap to Record Voice Dictation (Gemini Audio AI)'}
             style={{ width: 46, height: 46 }}
           >
-            {listening ? '⏹' : '🎙️'}
+            {recording ? '⏹' : '🎙️'}
           </button>
           <input
+            ref={inputRef}
             style={{
               flex: 1,
               minWidth: 240,
               padding: '12px 14px',
-              border: listening ? '1.5px solid #dc2626' : '1.5px solid #cbd5e1',
+              border: recording ? '1.5px solid #dc2626' : '1.5px solid #cbd5e1',
               borderRadius: 10,
               fontSize: 13,
               outline: 'none',
               background: '#ffffff',
             }}
             placeholder={
-              listening
-                ? '🎙️ Listening… Speak your production, steel, vendor, or tools question now!'
-                : 'Type or tap 🎙️ Speak to ask live production status, steel at Sri Murugan, vendor pending, tools, or costing...'
+              recording
+                ? `🎙️ Recording (${seconds}s)… Speak clearly, then tap ⏹ Stop when done`
+                : transcribing
+                ? '✨ Gemini Audio AI is transcribing your voice cleanly…'
+                : 'Type your question or tap 🎙️ to dictate by voice, then click Ask AI...'
             }
             value={question}
             onChange={(e) => setQuestion(e.target.value)}
@@ -237,10 +215,10 @@ export default function DashboardPage() {
           <button
             className="primary"
             style={{ padding: '0 20px', height: 46, borderRadius: 10 }}
-            disabled={asking}
+            disabled={asking || recording || transcribing || !question.trim()}
             onClick={() => handleAsk(question)}
           >
-            {asking ? 'Analyzing…' : 'Ask AI'}
+            {asking ? 'Gemini Thinking…' : 'Ask AI'}
           </button>
           <button
             type="button"
@@ -252,8 +230,18 @@ export default function DashboardPage() {
           </button>
         </div>
 
-        {voiceErr && (
-          <div style={{ marginTop: 8, fontSize: 11.5, color: '#b91c1c', fontWeight: 600 }}>⚠ {voiceErr}</div>
+        {recording && (
+          <div style={{ marginTop: 8, fontSize: 12, color: '#b91c1c', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span>🎙️ Recording ({seconds}s)… Take your time speaking. Tap <b>⏹ Stop</b> when finished — it will type cleanly into the box without auto-searching.</span>
+          </div>
+        )}
+        {transcribing && (
+          <div style={{ marginTop: 8, fontSize: 12, color: '#1d4ed8', fontWeight: 700 }}>
+            ✨ Transcribing your voice with Gemini Audio AI…
+          </div>
+        )}
+        {voiceError && (
+          <div style={{ marginTop: 8, fontSize: 11.5, color: '#b91c1c', fontWeight: 600 }}>⚠ {voiceError}</div>
         )}
 
         {/* Preset Query Chips */}
@@ -321,8 +309,8 @@ export default function DashboardPage() {
                 )}
               </div>
             </div>
-            <div style={{ fontSize: 13.5, color: '#14532d', lineHeight: 1.6, fontWeight: 600, whiteSpace: 'pre-line' }}>
-              {aiResponse.answer}
+            <div style={{ fontSize: 13.5, color: '#14532d', lineHeight: 1.6, fontWeight: 500 }}>
+              <FormattedAiText text={aiResponse.answer} />
             </div>
 
             {Array.isArray(aiResponse.evidenceCards) && aiResponse.evidenceCards.length > 0 && (

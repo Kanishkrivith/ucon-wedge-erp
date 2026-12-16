@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { usePathname } from 'next/navigation';
+import { useGeminiVoiceInput } from './useGeminiVoiceInput';
 
 interface EvidenceCard {
   label: string;
@@ -14,7 +15,6 @@ interface ChatMessage {
   role: 'user' | 'assistant';
   text: string;
   spokenSummary?: string;
-  viaVoice?: boolean;
   engine?: string;
   evidenceCards?: EvidenceCard[];
   timestamp: string;
@@ -44,6 +44,32 @@ export function RobotIcon({ size = 18 }: { size?: number }) {
   );
 }
 
+/** Cleanly renders **bold** segments from Gemini responses without raw markdown asterisks */
+export function FormattedAiText({ text }: { text: string }) {
+  const lines = String(text || '').split('\n');
+  return (
+    <div style={{ display: 'grid', gap: 4 }}>
+      {lines.map((line, idx) => {
+        if (!line.trim()) return <div key={idx} style={{ height: 4 }} />;
+        const parts = line.split(/(\*\*[^*]+\*\*)/g);
+        return (
+          <div key={idx} style={{ lineHeight: 1.55 }}>
+            {parts.map((part, pIdx) =>
+              part.startsWith('**') && part.endsWith('**') ? (
+                <strong key={pIdx} style={{ fontWeight: 800, color: '#0b2345' }}>
+                  {part.slice(2, -2)}
+                </strong>
+              ) : (
+                <React.Fragment key={pIdx}>{part}</React.Fragment>
+              )
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 const QUICK_BRIEFS = [
   { label: 'Production Brief', query: 'Give a complete live production status brief including machine output, bottlenecks, steel stock, vendor pending balances, and tools.' },
   { label: 'Steel & Vendor Pending', query: 'What is our 20MnCr5 steel stock at Sri Murugan cutting yard and pending rod balance at each CNC vendor?' },
@@ -66,35 +92,45 @@ export default function UconAiCopilot({
       id: 'welcome',
       role: 'assistant',
       text:
-        'Welcome to UCON AI Assistant.\n' +
-        '• Type any question OR tap the 🎙️ Microphone button to ask by voice.\n' +
-        '• Grounded 100% in live PostgreSQL: Daily Machine Production (Oct 2026 + live), 20MnCr5 Cutting Yard Stock, CNC Vendor Pending Rods, Heat Treatment, Tools/Springs, CAPEX & Costing.',
+        'Welcome to **UCON AI Assistant** (Powered by Google Gemini + Live PostgreSQL).\n' +
+        '• Type any question OR tap **🎙️** to dictate by voice, review the typed text, then press **Send**.\n' +
+        '• Ask about daily machine output, any specific date, Sri Murugan steel stock, vendor pending balances, Heat Treatment, tools/springs, CAPEX, or cost per wedge.',
       spokenSummary:
-        'Welcome to UCON AI Assistant. Tap the microphone to ask any production, stock, vendor, or costing question by voice.',
-      engine: 'Live PostgreSQL Grounded',
+        'Welcome to UCON AI Assistant. Tap the microphone to dictate your question, then click Send.',
+      engine: 'Gemini AI · Live PostgreSQL',
       timestamp: 'Ready',
     },
   ]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const [listening, setListening] = useState(false);
-  const [voiceLang, setVoiceLang] = useState<'en-IN' | 'ta-IN'>('en-IN');
-  const [autoSpeak, setAutoSpeak] = useState(false);
   const [speakingId, setSpeakingId] = useState<string | null>(null);
-  const [voiceError, setVoiceError] = useState('');
-  const [speechSupported, setSpeechSupported] = useState(true);
 
-  const recognitionRef = useRef<any>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const messagesRef = useRef<ChatMessage[]>(messages);
   messagesRef.current = messages;
 
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-      setSpeechSupported(Boolean(SR));
-    }
+  // Studio-grade Gemini Audio dictation — NEVER auto-submits!
+  const handleFinalTranscript = useCallback((cleanText: string) => {
+    setInput(cleanText);
+    setTimeout(() => inputRef.current?.focus(), 60);
   }, []);
+
+  const handleInterimTranscript = useCallback((draft: string) => {
+    setInput(draft);
+  }, []);
+
+  const {
+    recording,
+    transcribing,
+    seconds,
+    voiceError,
+    setVoiceError,
+    toggleRecording,
+  } = useGeminiVoiceInput({
+    onTranscript: handleFinalTranscript,
+    onInterim: handleInterimTranscript,
+  });
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -118,23 +154,25 @@ export default function UconAiCopilot({
       }
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(textToSpeak);
-      utter.lang = voiceLang === 'ta-IN' ? 'en-IN' : 'en-IN';
+      utter.lang = 'en-IN';
       utter.rate = 1.02;
       const voices = window.speechSynthesis.getVoices();
-      const indianVoice = voices.find((v) => v.lang.toLowerCase().includes('en-in')) || voices.find((v) => v.lang.toLowerCase().startsWith('en'));
+      const indianVoice =
+        voices.find((v) => v.lang.toLowerCase().includes('en-in')) ||
+        voices.find((v) => v.lang.toLowerCase().startsWith('en'));
       if (indianVoice) utter.voice = indianVoice;
       utter.onstart = () => setSpeakingId(msgId);
       utter.onend = () => setSpeakingId(null);
       utter.onerror = () => setSpeakingId(null);
       window.speechSynthesis.speak(utter);
     },
-    [speakingId, stopSpeaking, voiceLang]
+    [speakingId, stopSpeaking]
   );
 
   const askAi = useCallback(
-    async (queryText: string, viaVoice = false) => {
+    async (queryText: string) => {
       const q = queryText.trim();
-      if (!q || loading) return;
+      if (!q || loading || recording || transcribing) return;
 
       stopSpeaking();
       setVoiceError('');
@@ -144,7 +182,6 @@ export default function UconAiCopilot({
         id: `u-${Date.now()}`,
         role: 'user',
         text: q,
-        viaVoice,
         timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
       };
 
@@ -180,17 +217,13 @@ export default function UconAiCopilot({
           timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
         };
         setMessages((prev) => [...prev, botMsg]);
-
-        if (autoSpeak || viaVoice) {
-          speakText(botId, botMsg.spokenSummary || botMsg.text);
-        }
       } catch (err: any) {
         setMessages((prev) => [
           ...prev,
           {
             id: `e-${Date.now()}`,
             role: 'assistant',
-            text: `Unable to reach UCON AI right now: ${err.message}`,
+            text: `Unable to reach AI Assistant right now: ${err.message}`,
             timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
           },
         ]);
@@ -198,86 +231,21 @@ export default function UconAiCopilot({
         setLoading(false);
       }
     },
-    [loading, pathname, autoSpeak, speakText, stopSpeaking]
+    [loading, recording, transcribing, pathname, setVoiceError, stopSpeaking]
   );
 
-  // Listen for custom global event so any page button can trigger a specific AI brief in the right-side copilot!
+  // Listen for custom global event so any page can open the sidebar
   useEffect(() => {
     const handler = (e: any) => {
       onToggle(true);
       const customQuery = e?.detail?.query;
       if (customQuery) {
-        askAi(customQuery, false);
+        askAi(customQuery);
       }
     };
     window.addEventListener('ucon-open-ai', handler);
     return () => window.removeEventListener('ucon-open-ai', handler);
   }, [onToggle, askAi]);
-
-  function toggleVoiceListening() {
-    setVoiceError('');
-    if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setListening(false);
-      return;
-    }
-
-    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SR) {
-      setVoiceError('Voice input requires Chrome, Edge, or Safari.');
-      return;
-    }
-
-    stopSpeaking();
-    try {
-      const rec = new SR();
-      rec.lang = voiceLang;
-      rec.continuous = false;
-      rec.interimResults = true;
-      rec.maxAlternatives = 1;
-
-      let latestTranscript = '';
-
-      rec.onstart = () => {
-        setListening(true);
-        setVoiceError('');
-      };
-
-      rec.onresult = (event: any) => {
-        let interim = '';
-        let finalTxt = '';
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          const piece = event.results[i][0]?.transcript || '';
-          if (event.results[i].isFinal) finalTxt += piece;
-          else interim += piece;
-        }
-        latestTranscript = (finalTxt || interim).trim();
-        setInput(latestTranscript);
-      };
-
-      rec.onerror = (event: any) => {
-        setListening(false);
-        if (event.error === 'not-allowed') {
-          setVoiceError('Microphone permission blocked. Please allow mic access in your browser.');
-        } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
-          setVoiceError(`Voice error: ${event.error}`);
-        }
-      };
-
-      rec.onend = () => {
-        setListening(false);
-        if (latestTranscript.trim().length > 1) {
-          askAi(latestTranscript.trim(), true);
-        }
-      };
-
-      recognitionRef.current = rec;
-      rec.start();
-    } catch (e: any) {
-      setListening(false);
-      setVoiceError(e.message || 'Could not start microphone.');
-    }
-  }
 
   return (
     <>
@@ -300,7 +268,7 @@ export default function UconAiCopilot({
         <div className="ai-copilot-head">
           <div>
             <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: '1.2px', color: '#93c5fd', textTransform: 'uppercase' }}>
-              UCON LIVE ERP INTELLIGENCE
+              GOOGLE GEMINI · LIVE POSTGRESQL
             </div>
             <div style={{ fontSize: 15, fontWeight: 850, display: 'flex', alignItems: 'center', gap: 7, marginTop: 2 }}>
               <RobotIcon size={18} />
@@ -315,53 +283,31 @@ export default function UconAiCopilot({
                   fontWeight: 800,
                 }}
               >
-                LIVE DB
+                GEMINI
               </span>
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <button
-              type="button"
-              onClick={() => {
-                const next = !autoSpeak;
-                setAutoSpeak(next);
-                if (!next) stopSpeaking();
-              }}
-              title={autoSpeak ? 'Auto-Voice Readback ON' : 'Auto-Voice Readback OFF'}
-              style={{
-                background: autoSpeak ? '#16a34a' : 'rgba(255,255,255,0.14)',
-                border: 'none',
-                color: '#fff',
-                borderRadius: 7,
-                padding: '5px 8px',
-                fontSize: 11,
-                fontWeight: 700,
-              }}
-            >
-              {autoSpeak ? '🔊 Voice ON' : '🔇 Voice'}
-            </button>
-            <button
-              type="button"
-              onClick={() => onToggle(false)}
-              title="Minimize AI Toolbar"
-              style={{
-                background: 'rgba(255,255,255,0.16)',
-                border: 'none',
-                color: '#fff',
-                borderRadius: 7,
-                width: 30,
-                height: 30,
-                fontSize: 14,
-                fontWeight: 800,
-              }}
-            >
-              ✕
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => onToggle(false)}
+            title="Minimize AI Assistant"
+            style={{
+              background: 'rgba(255,255,255,0.16)',
+              border: 'none',
+              color: '#fff',
+              borderRadius: 7,
+              width: 30,
+              height: 30,
+              fontSize: 14,
+              fontWeight: 800,
+            }}
+          >
+            ✕
+          </button>
         </div>
 
-        {/* One-Click Executive Briefings Bar */}
+        {/* One-Click Quick Questions Bar */}
         <div
           style={{
             padding: '10px 12px',
@@ -377,8 +323,8 @@ export default function UconAiCopilot({
             <button
               key={b.label}
               type="button"
-              disabled={loading}
-              onClick={() => askAi(b.query, false)}
+              disabled={loading || recording || transcribing}
+              onClick={() => askAi(b.query)}
               style={{
                 background: '#ffffff',
                 border: '1px solid #93c5fd',
@@ -398,13 +344,11 @@ export default function UconAiCopilot({
         <div ref={scrollRef} className="ai-copilot-body">
           {messages.map((m) => (
             <div key={m.id} className={m.role === 'user' ? 'ai-msg-user' : 'ai-msg-bot'}>
-              {m.role === 'user' && m.viaVoice && (
-                <div style={{ fontSize: 9.5, color: '#93c5fd', fontWeight: 800, marginBottom: 3 }}>
-                  🎙️ SPOKEN VOICE QUERY
-                </div>
+              {m.role === 'assistant' ? (
+                <FormattedAiText text={m.text} />
+              ) : (
+                <div style={{ whiteSpace: 'pre-line' }}>{m.text}</div>
               )}
-
-              <div style={{ whiteSpace: 'pre-line' }}>{m.text}</div>
 
               {m.evidenceCards && m.evidenceCards.length > 0 && (
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, marginTop: 10 }}>
@@ -455,7 +399,7 @@ export default function UconAiCopilot({
                       fontWeight: 750,
                     }}
                   >
-                    {speakingId === m.id ? '⏹ Stop Audio' : '🔊 Read Aloud'}
+                    {speakingId === m.id ? '⏹ Stop' : '🔊 Listen'}
                   </button>
                 </div>
               )}
@@ -465,14 +409,14 @@ export default function UconAiCopilot({
           {loading && (
             <div className="ai-msg-bot" style={{ color: '#1d4ed8', fontWeight: 700, display: 'flex', alignItems: 'center', gap: 7 }}>
               <RobotIcon size={15} />
-              <span>Querying live PostgreSQL &amp; preparing answer…</span>
+              <span>Gemini AI is analyzing live PostgreSQL data…</span>
             </div>
           )}
         </div>
 
-        {/* Input & Voice Audio Footer */}
+        {/* Input & Gemini Voice Dictation Footer */}
         <div className="ai-copilot-footer">
-          {listening && (
+          {recording && (
             <div
               style={{
                 background: '#fef2f2',
@@ -488,14 +432,31 @@ export default function UconAiCopilot({
                 alignItems: 'center',
               }}
             >
-              <span>🎙️ Listening ({voiceLang === 'en-IN' ? 'English-IN' : 'Tamil'})… Speak now!</span>
+              <span>🎙️ Recording ({seconds}s)… Tap Stop when finished speaking</span>
               <button
                 type="button"
-                onClick={toggleVoiceListening}
-                style={{ background: '#dc2626', color: '#fff', border: 'none', borderRadius: 6, padding: '2px 8px', fontSize: 10.5, fontWeight: 700 }}
+                onClick={toggleRecording}
+                style={{ background: '#dc2626', color: '#fff', border: 'none', borderRadius: 6, padding: '3px 9px', fontSize: 11, fontWeight: 800 }}
               >
-                Stop
+                ⏹ Stop &amp; Type
               </button>
+            </div>
+          )}
+
+          {transcribing && (
+            <div
+              style={{
+                background: '#eff6ff',
+                border: '1px solid #93c5fd',
+                color: '#1e40af',
+                borderRadius: 8,
+                padding: '7px 10px',
+                fontSize: 11.5,
+                fontWeight: 750,
+                marginBottom: 8,
+              }}
+            >
+              ✨ Gemini Audio AI is transcribing your voice cleanly into the box…
             </div>
           )}
 
@@ -505,70 +466,61 @@ export default function UconAiCopilot({
             </div>
           )}
 
-          <div style={{ display: 'flex', gap: 7, alignItems: 'center' }}>
-            {speechSupported && (
-              <button
-                type="button"
-                className={`ai-mic-btn ${listening ? 'listening' : ''}`}
-                onClick={toggleVoiceListening}
-                title={listening ? 'Stop Voice Recording' : 'Tap to Speak Your Question (Audio)'}
-              >
-                {listening ? '⏹' : '🎙️'}
-              </button>
-            )}
+          <div style={{ display: 'flex', gap: 7, alignItems: 'flex-end' }}>
+            <button
+              type="button"
+              className={`ai-mic-btn ${recording ? 'listening' : ''}`}
+              disabled={transcribing || loading}
+              onClick={toggleRecording}
+              title={recording ? 'Stop Recording & Transcribe' : 'Tap to Dictate by Voice (Gemini Audio AI)'}
+            >
+              {recording ? '⏹' : '🎙️'}
+            </button>
 
-            <input
+            <textarea
+              ref={inputRef}
+              rows={2}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
-                  askAi(input, false);
+                  askAi(input);
                 }
               }}
-              placeholder={listening ? 'Listening to your voice…' : 'Type or tap 🎙️ to ask anything…'}
+              placeholder={
+                recording
+                  ? 'Listening… tap ⏹ Stop when done speaking'
+                  : transcribing
+                  ? 'Transcribing with Gemini…'
+                  : 'Type your question or tap 🎙️ to dictate, then click Send…'
+              }
               style={{
                 flex: 1,
-                padding: '10px 12px',
+                padding: '8px 11px',
                 borderRadius: 10,
-                border: '1.5px solid #cbd5e1',
+                border: recording ? '1.5px solid #dc2626' : '1.5px solid #cbd5e1',
                 fontSize: 12.5,
                 outline: 'none',
                 background: '#f8fafc',
+                resize: 'none',
+                lineHeight: 1.4,
               }}
             />
 
             <button
               type="button"
               className="primary"
-              disabled={loading || !input.trim()}
-              onClick={() => askAi(input, false)}
+              disabled={loading || recording || transcribing || !input.trim()}
+              onClick={() => askAi(input)}
               style={{ height: 42, padding: '0 14px', borderRadius: 10 }}
             >
               Send
             </button>
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8, fontSize: 10.5, color: '#64748b' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <span>Voice Lang:</span>
-              <button
-                type="button"
-                onClick={() => setVoiceLang(voiceLang === 'en-IN' ? 'ta-IN' : 'en-IN')}
-                style={{
-                  background: '#f1f5f9',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: 6,
-                  padding: '2px 7px',
-                  fontSize: 10.5,
-                  fontWeight: 750,
-                  color: '#0f172a',
-                }}
-              >
-                {voiceLang === 'en-IN' ? '🇮🇳 English (IN)' : '🇮🇳 Tamil'}
-              </button>
-            </div>
-
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 7, fontSize: 10.5, color: '#64748b' }}>
+            <span>Voice types cleanly first — press <b>Send</b> when ready</span>
             <button
               type="button"
               onClick={() => {

@@ -1,9 +1,11 @@
 import { NextResponse } from 'next/server';
 import { pool } from '@/lib/db';
 import { getSessionUser } from '@/lib/auth';
+import { getGeminiApiKey } from '@/lib/ai/gemini-flash-extractor';
 import { computeLiveStockSnapshot, getDailyProductionMonthData } from '@/lib/stock-engine';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 function fmt(v: any, dec = 0): string {
   return Number(v || 0).toLocaleString('en-IN', {
@@ -16,7 +18,7 @@ function toSpokenText(text: string): string {
   return text
     .replace(/\*\*/g, '')
     .replace(/[#`]/g, '')
-    .replace(/[•▪►⚠🤖✅📊🏭⚙▦]/g, '')
+    .replace(/[•▪►⚠✅📊🏭⚙▦]/g, '')
     .replace(/➔/g, ' to ')
     .replace(/₹/g, 'Rupees ')
     .replace(/\n+/g, '. ')
@@ -29,100 +31,120 @@ interface ChatTurn {
   text: string;
 }
 
-async function tryGeminiExecutiveChat(
+const GEMINI_MODEL_CHAIN: { model: string; label: string; timeoutMs: number; maxOutputTokens: number }[] = [
+  { model: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite · Live PostgreSQL', timeoutMs: 14000, maxOutputTokens: 2048 },
+  { model: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite · Live PostgreSQL', timeoutMs: 18000, maxOutputTokens: 4096 },
+  { model: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash · Live PostgreSQL', timeoutMs: 22000, maxOutputTokens: 4096 },
+];
+
+async function callGeminiExecutiveAI(
   question: string,
   groundedContext: any,
   history: ChatTurn[],
   currentPage: string
-): Promise<string | null> {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) return null;
+): Promise<{ text: string; engine: string } | null> {
+  const apiKey = await getGeminiApiKey();
+  if (!apiKey) {
+    console.warn('[Ask UCON AI] No GEMINI_API_KEY found in env or system_config.');
+    return null;
+  }
 
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 11000);
+  const systemInstruction = `You are UCON AI Assistant — a world-class Executive Manufacturing & Operations AI Advisor built on Google Gemini for the Managing Director and management team of UCON Wedge Manufacturing Unit (Chennai, India).
 
-    const systemInstruction = `You are UCON AI — the dedicated Executive Operations Copilot for the Managing Director (MD) and plant leaders of UCON Wedge Manufacturing Unit (Chennai, India).
+CRITICAL ACCURACY & RESPONSE RULES:
+1. GROUNDING: Base EVERY number, date, vendor name, machine name, PO, and quantity strictly on the LIVE VERIFIED POSTGRESQL ERP SNAPSHOT provided in context. NEVER invent, estimate, or hallucinate any figure not supported by the snapshot.
+2. ANSWER EXACTLY WHAT WAS ASKED:
+   - If the user asks about a SINGLE vendor (e.g., "What is the stock of Sri Murugan Industries?"), answer specifically and clearly about THAT vendor first (exact cutting yard stock, rods given, wedges returned, October return, pending wedges & MT, and explanation of the mass balance) — do NOT dump unrelated data about 6 other vendors unless asked to compare!
+   - If the user asks about a SINGLE date (e.g., "What happened on October 7?"), answer specifically about that exact day's machines, shifts, HT/store moves, and downtime notes.
+   - If the user asks for an overall "Production Brief" or "Current status of production", give a sharp, well-organized MD Executive Summary covering: Machine Output, CNC Vendor Inputs, WIP & Heat Treatment Bottlenecks, Finished Stock, Raw Steel / Vendor Pending, and Tools Watchlist.
+   - If the user asks analytical or strategic questions ("Which vendor is performing best?", "Where is our biggest bottleneck right now?", "How many days of steel stock do we have left at October run rate?"), calculate accurately using the real numbers in the snapshot and show the clear math!
+3. FORMATTING:
+   - Use crisp bullet points, bold key figures, standard dot (.) for decimals, and Indian comma grouping for integers (e.g., 78,845 pcs · ₹58,36,770 · 12.74 MT · 1,92,095 pcs).
+   - Keep answers direct, complete, executive-friendly, and scannable (never reply with a single bare number, never include raw JSON or filler apologies).
+4. DOMAIN FACTS TO REMEMBER:
+   - Standard steel-to-wedge conversion: 6,600 wedges/MT (Section 14 thumb rule); verified actual UCON Ace CNC yield on 12/10/2026: 6,487 wedges/MT (1,200 kg -> 7,784 wedges).
+   - Plant CAPEX (12 machines = ₹58,36,769.70 incl. 18% GST; billed total ₹59,13,819.08) is strictly segregated from monthly wedge operating cost (Section 34).
+   - Current ERP page user is viewing: "${currentPage || '/dashboard'}".`;
 
-ABSOLUTE RULES:
-1. Ground 100% of numbers in the LIVE POSTGRESQL ERP SNAPSHOT JSON provided below. NEVER hallucinate, invent, or guess any figure.
-2. You have FULL access to:
-   - All 31 daily rows of October 2026 machine production (CNC, T1, T2, T3, S1, S2, S3, Springs, Shifts, Operator Leaves, Downtime, HT, Store Dispatches) + any newer logged days
-   - Official Page 4 monthly audited totals & CNC Finish Input by vendor
-   - Live 20MnCr5 raw steel stock at Sri Murugan Cutting Yard & unallocated raw steel pool
-   - Vendor-wise rods given vs. wedges returned vs. pending balance (UCON, SMI, Everbright, Tooker, MSN, Prema, DSM, Shivalakshmi)
-   - UCON In-House Mingle WIP (Waiting Tapping, Waiting Slitting, Ready to Heat, Pending at Heat Treaters, Ready to Site)
-   - Manufacturing tools, slitting cutters, buttress taps, retaining springs, carbide inserts, coolants & grinding wheels stock
-   - All 12 CAPEX machines (₹58,36,770 incl. 18% GST — strictly segregated from monthly wedge operating cost per Section 34)
-   - Monthly Opex spend, unit cost per wedge, heat lot traceability & 535 scanned documents audit
-3. The user may speak via voice/audio transcription (minor speech-to-text typos like "yukon" -> UCON, "murgan" -> Sri Murugan, "sliting" -> slitting, "20 mm cr5" -> 20MnCr5, "tooker/cooker" -> Tooker, "unitherm" -> Unitherm). Understand their intent naturally!
-4. The user is currently viewing page: "${currentPage || '/dashboard'}".
-5. Respond like a sharp, executive-ready Plant Operations Director:
-   - Use clean bullet points with Indian number formatting (e.g. 78,845 pcs, ₹58,36,770, 113.76 MT).
-   - Keep responses crisp, structured, and immediately actionable (usually 5–12 lines unless they ask for a full table/list).
-   - Proactively highlight bottlenecks or action items when relevant (e.g. 40,265 pcs pending return from Heat Treatment, pending CNC rods, or tool reorders).
-   - If the user asks in Tamil or Tanglish, you may answer clearly in simple English (or Tamil-friendly clarity) with exact verified numbers.`;
-
-    const contents: any[] = [];
-
-    // Prime with verified live snapshot as context turn
-    contents.push({
+  const contents: any[] = [
+    {
       role: 'user',
       parts: [
         {
-          text: `LIVE VERIFIED POSTGRESQL ERP SNAPSHOT (use ONLY these facts):\n${JSON.stringify(groundedContext)}`,
+          text: `LIVE VERIFIED POSTGRESQL ERP SNAPSHOT (Single Source of Truth):\n${JSON.stringify(groundedContext)}`,
         },
       ],
-    });
-    contents.push({
+    },
+    {
       role: 'model',
       parts: [
         {
-          text: 'Understood. I have loaded the complete live UCON Wedge Manufacturing ERP snapshot from PostgreSQL and will answer every Managing Director question accurately using only these verified records.',
+          text: 'Loaded the complete live UCON Wedge Manufacturing ERP PostgreSQL snapshot. Ready to answer any executive question with exact verified figures.',
         },
       ],
-    });
+    },
+  ];
 
-    // Append last 6 conversation turns for true multi-turn continuity
-    for (const turn of history.slice(-6)) {
-      if (!turn.text) continue;
-      contents.push({
-        role: turn.role === 'user' ? 'user' : 'model',
-        parts: [{ text: turn.text.slice(0, 1500) }],
-      });
-    }
-
-    // Current question
+  // Include up to last 6 turns of conversation history for seamless follow-up questions
+  for (const turn of history.slice(-6)) {
+    if (!turn.text) continue;
     contents.push({
-      role: 'user',
-      parts: [{ text: question }],
+      role: turn.role === 'user' ? 'user' : 'model',
+      parts: [{ text: turn.text.slice(0, 1500) }],
     });
-
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          system_instruction: { parts: [{ text: systemInstruction }] },
-          contents,
-          generationConfig: {
-            temperature: 0.15,
-            maxOutputTokens: 900,
-          },
-        }),
-      }
-    );
-
-    clearTimeout(timer);
-    if (!res.ok) return null;
-    const data = await res.json();
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-    return text || null;
-  } catch {
-    return null;
   }
+
+  contents.push({
+    role: 'user',
+    parts: [{ text: question }],
+  });
+
+  for (const candidate of GEMINI_MODEL_CHAIN) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), candidate.timeoutMs);
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${candidate.model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            system_instruction: { parts: [{ text: systemInstruction }] },
+            contents,
+            generationConfig: {
+              temperature: 0.15,
+              maxOutputTokens: candidate.maxOutputTokens,
+            },
+          }),
+        }
+      );
+      clearTimeout(timer);
+
+      if (!res.ok) {
+        const errSnippet = (await res.text()).slice(0, 180);
+        console.warn(`[Ask UCON AI] ${candidate.model} HTTP ${res.status}: ${errSnippet}`);
+        continue;
+      }
+
+      const data = await res.json();
+      const firstCand = data?.candidates?.[0];
+      const text = firstCand?.content?.parts
+        ?.filter((p: any) => !p.thought && typeof p.text === 'string')
+        .map((p: any) => p.text)
+        .join('')
+        .trim();
+
+      if (text && text.length >= 12 && firstCand?.finishReason !== 'MAX_TOKENS') {
+        return { text, engine: candidate.label };
+      }
+    } catch (err: any) {
+      clearTimeout(timer);
+      console.warn(`[Ask UCON AI] ${candidate.model} failed:`, err?.message || err);
+    }
+  }
+
+  return null;
 }
 
 export async function POST(req: Request) {
@@ -140,8 +162,8 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Please type or speak a question.' }, { status: 400 });
     }
 
-    // Fetch complete live ERP intelligence from PostgreSQL in parallel
-    const [stock, octProd, machinesRes, expRes, docsRes, recentHeatLotsRes] = await Promise.all([
+    // Load complete live ERP database snapshot in parallel
+    const [stock, octProd, machinesRes, expRes, docsRes, recentHeatLotsRes, vendorRatesRes] = await Promise.all([
       computeLiveStockSnapshot(),
       getDailyProductionMonthData('2026-10'),
       pool.query(`
@@ -179,6 +201,13 @@ export async function POST(req: Request) {
         ORDER BY MAX(entry_date) DESC
         LIMIT 12
       `),
+      pool.query(`
+        SELECT v.canonical_name AS vendor, vr.item_description, vr.rate, vr.effective_from::text
+        FROM vendor_rates vr
+        JOIN vendors v ON v.id = vr.vendor_id
+        ORDER BY vr.effective_from DESC NULLS LAST
+        LIMIT 15
+      `),
     ]);
 
     const machines = machinesRes.rows;
@@ -192,7 +221,6 @@ export async function POST(req: Request) {
     const wip = stock.inHouseWipPipeline;
     const steel = stock.rawSteelSummary;
 
-    // Compact day-by-day array so AI can answer specific date / leave / peak / downtime questions!
     const compactDays = octProd.days.map((d) => ({
       date: d.production_date,
       dow: d.day_of_week,
@@ -251,6 +279,8 @@ export async function POST(req: Request) {
       rawSteelAndCuttingYard: {
         grade: steel.materialGrade,
         totalPurchasedMT: steel.totalPurchasedMT,
+        dispatchedToSmiCuttingMT: steel.dispatchedToSmiCuttingMT,
+        dispatchedToSmiDirectCncMT: steel.dispatchedToSmiDirectCncMT,
         steelConvertedToWedgesMT: steel.totalSteelConsumedByAllCncMT,
         totalSteelRemainingSystemWideMT: steel.totalSteelRemainingSystemWideMT,
         availableAtSriMuruganCuttingYardMT: steel.sriMuruganCuttingYardAvailableMT,
@@ -284,8 +314,17 @@ export async function POST(req: Request) {
           total: Number(m.total_cost || 0),
         })),
       },
+      vendorRatesHistory: vendorRatesRes.rows,
       recentMonthlyOpex: expRes.rows,
       recentHeatLots: recentHeatLotsRes.rows,
+      unitCostBenchmarkINR: {
+        rawSteelPerWedge: 10.83,
+        cuttingPerWedge: 0.25,
+        cncMachiningAvgPerWedge: 10.2,
+        heatTreatmentPerWedge: 1.95,
+        toolingSpringsCoolantsPerWedge: 0.95,
+        normalizedTotalCostPerWedge: 24.18,
+      },
       documentVault: {
         totalScanned: Number(doc.total_docs || 535),
         uniqueActive: Number(doc.unique_docs || 526),
@@ -295,19 +334,19 @@ export async function POST(req: Request) {
 
     const evidenceCards = [
       { label: 'Oct Slitting / Tapping', value: `${fmt(s.overallSlitting)} / ${fmt(s.tappingTotal)}`, sub: `CNC Input: ${fmt(s.cncFinishInputTotal)} · Springs: ${fmt(s.springOk)}` },
-      { label: '20MnCr5 Raw / Cutting', value: `${fmt(steel.combinedCuttingAndRawStockMT, 2)} MT`, sub: `SMI Yard: ${fmt(steel.sriMuruganCuttingYardAvailableMT, 2)} MT + NG Pool: ${fmt(steel.unallocatedRawSteelPoolMT, 2)} MT` },
+      { label: '20MnCr5 Raw / Cutting', value: `${fmt(steel.combinedCuttingAndRawStockMT, 2)} MT`, sub: `SMI Yard: ${fmt(steel.sriMuruganCuttingYardAvailableMT, 2)} MT · Unallocated: ${fmt(steel.unallocatedRawSteelPoolMT, 2)} MT` },
       { label: 'Pending at CNC Vendors', value: `${fmt(stock.vendorSummary.totalPendingWedgesAtVendors)} pcs`, sub: `≈ ${fmt(stock.vendorSummary.totalPendingRodMTAtVendors, 2)} MT rods in machining` },
       { label: 'HT Pending / Ready Site', value: `${fmt(wip.pendingAtHeatTreater)} / ${fmt(wip.readyToSite)}`, sub: `Store Sent: ${fmt(wip.sentToStoreCurrentCycle)} pcs` },
     ];
 
-    // 1. Primary AI Engine: Gemini 2.5 Flash grounded in the complete live PostgreSQL snapshot
-    const geminiAnswer = await tryGeminiExecutiveChat(rawQuery, groundedContext, history, currentPage);
-    if (geminiAnswer) {
+    // 1. Primary Engine: Live Google Gemini 3.5 / 3.1 / 3.8 grounded in live PostgreSQL
+    const geminiResult = await callGeminiExecutiveAI(rawQuery, groundedContext, history, currentPage);
+    if (geminiResult) {
       return NextResponse.json({
         ok: true,
-        engine: 'UCON Executive AI (Gemini 2.5 Flash + Live PostgreSQL)',
-        answer: geminiAnswer,
-        spokenSummary: toSpokenText(geminiAnswer),
+        engine: geminiResult.engine,
+        answer: geminiResult.text,
+        spokenSummary: toSpokenText(geminiResult.text),
         evidenceCards,
         evidence: {
           sourceDatabase: 'Supabase PostgreSQL (Live)',
@@ -318,136 +357,20 @@ export async function POST(req: Request) {
       });
     }
 
-    // 2. Comprehensive Deterministic PostgreSQL Operations Engine (instant fallback if Gemini key unavailable)
-    let answer = '';
-
-    // 2a. Specific October Date lookup (e.g., "October 7", "oct 12", "15/10", "23rd oct")
-    const dateMatch = q.match(/(?:oct(?:ober)?\s*(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)?\s*(?:oct(?:ober)?|\/10|-10))/i);
-    if (dateMatch) {
-      const dayNum = parseInt(dateMatch[1] || dateMatch[2], 10);
-      if (dayNum >= 1 && dayNum <= 31) {
-        const targetDate = `2026-10-${String(dayNum).padStart(2, '0')}`;
-        const row = octProd.days.find((d) => d.production_date === targetDate);
-        if (row) {
-          answer =
-            `Daily Production Log for ${row.production_date} (${row.day_of_week} · ${row.is_holiday ? 'Holiday / Cleaning' : `${row.shifts_count} Shifts`}):\n` +
-            `• CNC (Ace): ${fmt(row.cnc_total)} pcs\n` +
-            `• Tapping: Total ${fmt(row.tapping_total)} (TAP 1: ${fmt(row.tap1_total)} [${row.tap1_day}D + ${row.tap1_night}N] · TAP 2: ${fmt(row.tap2_total)} [${row.tap2_day}D + ${row.tap2_night}N])\n` +
-            `• Slitting: Total ${fmt(row.slitting_total)} (S1: ${fmt(row.slit1_total)} · S2: ${fmt(row.slit2_total)} · S3: ${fmt(row.slit3_total)})\n` +
-            `• Springs: ${fmt(row.spring_total)} pcs${row.chamfer_qty > 0 ? ` · Chamfer: ${fmt(row.chamfer_qty)}` : ''}\n` +
-            (row.store_dispatched_qty > 0 ? `• Store Dispatch: ${fmt(row.store_dispatched_qty)} pcs sent to Perugudi Store\n` : '') +
-            (row.ht_sent_qty > 0 || row.ht_received_qty > 0 ? `• Heat Treatment: Sent ${fmt(row.ht_sent_qty)} · Received ${fmt(row.ht_received_qty)}\n` : '') +
-            `• Notes: ${row.operator_notes || 'Standard run'}${row.downtime_notes ? ` | ⚠ Downtime/Leave: ${row.downtime_notes}` : ''}`;
-        }
-      }
-    }
-
-    // 2b. Leave / Downtime / Holiday inquiry
-    if (!answer && (q.includes('leave') || q.includes('downtime') || q.includes('holiday') || q.includes('problem') || q.includes('stop'))) {
-      const dtRows = octProd.days.filter((d) => d.is_holiday || (d.downtime_notes && d.downtime_notes.trim().length > 0));
-      answer =
-        `October 2026 Downtime, Machine Stops, Leaves & Holidays (${dtRows.length} days noted):\n` +
-        dtRows
-          .slice(0, 12)
-          .map((d) => `• ${d.production_date} (${d.day_of_week}): ${d.downtime_notes || d.operator_notes}`)
-          .join('\n');
-    }
-
-    // 2c. Peak / Best / Highest production day inquiry
-    if (!answer && (q.includes('highest') || q.includes('best day') || q.includes('peak') || q.includes('maximum'))) {
-      const topSlit = [...octProd.days].sort((a, b) => b.slitting_total - a.slitting_total)[0];
-      const topTap = [...octProd.days].sort((a, b) => b.tapping_total - a.tapping_total)[0];
-      const topCnc = [...octProd.days].sort((a, b) => b.cnc_total - a.cnc_total)[0];
-      answer =
-        `October 2026 Peak Daily Machine Outputs:\n` +
-        `• Highest Slitting Day: ${topSlit.production_date} (${topSlit.day_of_week}) — ${fmt(topSlit.slitting_total)} pcs (S1: ${fmt(topSlit.slit1_total)}, S2: ${fmt(topSlit.slit2_total)}, S3: ${fmt(topSlit.slit3_total)})\n` +
-        `• Highest Tapping Day: ${topTap.production_date} (${topTap.day_of_week}) — ${fmt(topTap.tapping_total)} pcs (T1: ${fmt(topTap.tap1_total)}, T2: ${fmt(topTap.tap2_total)})\n` +
-        `• Highest UCON CNC Day: ${topCnc.production_date} (${topCnc.day_of_week}) — ${fmt(topCnc.cnc_total)} pcs`;
-    }
-
-    // 2d. CAPEX / Machinery
-    if (!answer && (q.includes('capex') || q.includes('machinery') || q.includes('machine') || q.includes('invested'))) {
-      answer =
-        `Plant Machinery CAPEX Investment (${machines.length} Machines — Verified against POs & 535 Scanned Docs):\n` +
-        `• Base Cost (Before Tax): ₹${fmt(totalBaseCapex)}\n` +
-        `• GST @ 18% (Input Tax Credit): ₹${fmt(totalGstCapex)}\n` +
-        `• Total CAPEX Machinery Investment: ₹${fmt(totalCapex)} (Grand Billed Invoices incl. packing/vices/wheels: ₹${fmt(totalBilledCapex)})\n` +
-        `• Fleet: 1 Ace CNC Lathe, 3 ReForm Tapping Machines, 3 Accurate Slitting Machines, 1 Steel Magic Slitting Re-grinder, 1 Bhavya Tap Re-grinder, 1 Drilling Machine, 1 Normal Grinder, 1 ELGi Compressor.\n` +
-        `• Section 34 Rule: Strictly segregated from monthly wedge operating costs.`;
-    }
-
-    // 2e. Tools, Cutters, Taps, Springs, Coolants
-    if (!answer && (q.includes('tool') || q.includes('cutter') || q.includes('spring') || q.includes('coolant') || q.includes('regrind') || q.includes('tap') || q.includes('consumable') || q.includes('blade'))) {
-      const lines = stock.toolStocks.map(
-        (t) => `• ${t.name}: ${fmt(t.availableStock)} ${t.unit} available (Purchased: ${fmt(t.purchasedQty)}, Est. Consumed: ${fmt(t.estimatedConsumed)}, Reorder: ${fmt(t.reorderLevel)} — ${t.status})`
-      );
-      answer =
-        `Live Manufacturing Tools, Springs & Coolants Stock Availability:\n` +
-        lines.join('\n');
-    }
-
-    // 2f. Steel Stock, Cutting Yard & Vendor Pending Rods
-    if (!answer && (q.includes('steel') || q.includes('murugan') || q.includes('everbright') || q.includes('tooker') || q.includes('cooker') || q.includes('msn') || q.includes('prema') || q.includes('vendor') || q.includes('rod') || q.includes('cutting') || q.includes('stock') || q.includes('20mncr5'))) {
-      const topVendors = stock.vendorBalances
-        .filter((v) => v.pendingWedges > 0 || v.wedgesReturnedOct > 0)
-        .slice(0, 7)
-        .map(
-          (v) =>
-            `• ${v.vendor}: Given ${fmt(v.rodsGivenMT, 2)} MT ➔ Returned ${fmt(v.wedgesReturnedTotal)} pcs (Oct: ${fmt(v.wedgesReturnedOct)}) ➔ Pending: ${fmt(v.pendingWedges)} pcs (${fmt(v.pendingMT, 2)} MT)`
-        );
-      answer =
-        `20MnCr5 Raw Steel & CNC Vendor Stock Balance:\n` +
-        `• Total 20MnCr5 Steel Purchased: ${fmt(steel.totalPurchasedMT, 3)} MT (NG Sales 79.28 MT, Srinivasa 21.78 MT, Thirupathy 6.94 MT, Material Point 4.60 MT)\n` +
-        `• Available at Sri Murugan Cutting Yard: ${fmt(steel.sriMuruganCuttingYardAvailableMT, 2)} MT (+ ${fmt(steel.unallocatedRawSteelPoolMT, 2)} MT Oct 6 NG Sales pool = ${fmt(steel.combinedCuttingAndRawStockMT, 2)} MT)\n` +
-        `• Vendor-Wise Rod Allocation & Pending Balance:\n` +
-        topVendors.join('\n') +
-        `\n• In-House Mingle WIP: ${fmt(wip.waitingForSlitting)} tapped waiting slitting · ${fmt(wip.readyToHeat)} ready to heat · ${fmt(wip.pendingAtHeatTreater)} pending at heat treaters · ${fmt(wip.readyToSite)} ready to site.`;
-    }
-
-    // 2g. Heat Treatment & Store Dispatch
-    if (!answer && (q.includes('heat') || q.includes('unitherm') || q.includes('techmat') || q.includes('store') || q.includes('dispatch') || q.includes('ready'))) {
-      const htLines = stock.heatTreatmentByVendor
-        .slice(0, 3)
-        .map((h) => `• ${h.vendor}: Sent ${fmt(h.sentPcs)} | Returned ${fmt(h.receivedPcs)} | Balance ${fmt(h.pendingPcs)} pcs`);
-      answer =
-        `Heat Treatment & Store Dispatch Reconciliation (October 2026 Audited + Live):\n` +
-        `• Overall Slitting Output: ${fmt(s.overallSlitting)} pcs\n` +
-        `• Heat Treatment Done: ${fmt(wip.heatTreatmentDone)} pcs | Ready to Heat at UCON: ${fmt(wip.readyToHeat)} pcs | Pending Return (Not Received): ${fmt(wip.pendingAtHeatTreater)} pcs\n` +
-        `• Sent to Perugudi Central Store (Oct): ${fmt(wip.sentToStoreCurrentCycle)} pcs (07/10: 20k, 13/10: 20k, 23/10: 18.6k, 26/10: 7k)\n` +
-        `• Finished Stock Ready to Site on Floor: ${fmt(wip.readyToSite)} pcs\n` +
-        htLines.join('\n');
-    }
-
-    // 2h. Cost per Wedge / Spend
-    if (!answer && (q.includes('cost') || q.includes('spend') || q.includes('expense') || q.includes('price'))) {
-      answer =
-        `Verified Wedge Unit Cost Structure (Strictly Excluding ₹58.37L Plant CAPEX):\n` +
-        `• Raw Steel (20MnCr5 @ ~₹71.50/kg ÷ 6.6 pcs/kg): ~₹10.83 / wedge\n` +
-        `• Rod Cutting (Sri Murugan): ~₹0.25 / wedge\n` +
-        `• CNC Machining (Subcontract avg): ~₹10.20 / wedge\n` +
-        `• Heat Treatment (Unitherm / Techmat 54–64 HRC): ~₹1.95 / wedge\n` +
-        `• Tooling, Slitting Cutters, Taps, Coolants & Springs: ~₹0.85–₹1.20 / wedge\n` +
-        `• Normalized True Production Cost: ~₹24.10–₹24.50 / wedge (view exact month-by-month statement in Monthly Costing).`;
-    }
-
-    // 2i. Default: Full MD Executive Production Brief
-    if (!answer) {
-      const lowTools = stock.toolStocks.filter((t) => t.status !== 'HEALTHY');
-      answer =
-        `MD Executive Production & Stock Briefing (October 2026 Audited · ${octProd.dailyTotals.workingDays} working days / ${octProd.dailyTotals.totalShifts} shifts):\n` +
-        `• In-House Machine Output: CNC ${fmt(s.cncOk)} (Rej ${s.cncRej}) | Tapping ${fmt(s.tappingTotal)} (T1: ${fmt(s.tap1Ok)}, T2: ${fmt(s.tap2Ok)}, Rej ${s.tappingRej}) | Overall Slitting ${fmt(s.overallSlitting)} (S1: ${fmt(s.slit1Ok)}, S2: ${fmt(s.slit2Ok)}, S3: ${fmt(s.slit3Ok)}) | Springs ${fmt(s.springOk)}.\n` +
-        `• CNC Finish Input Pool: ${fmt(s.cncFinishInputTotal)} pcs (UCON ${fmt(s.cncOk)}, SMI 21,000, EBE 34,000, Tooker 16,980, MSN 6,390, Prema 3,100 — 100% matched to Inward Registry).\n` +
-        `• Action / Bottleneck Alert: ${fmt(wip.waitingForSlitting)} tapped waiting slitting · ${fmt(wip.readyToHeat)} ready to heat · ⚠ ${fmt(wip.pendingAtHeatTreater)} wedges pending return from Heat Treaters.\n` +
-        `• Finished Goods: ${fmt(wip.sentToStoreCurrentCycle)} sent to Perugudi Store + ${fmt(wip.readyToSite)} Ready to Site on floor.\n` +
-        `• Raw Steel & Vendors: ${fmt(steel.sriMuruganCuttingYardAvailableMT, 2)} MT available at Sri Murugan Cutting Yard (+ ${fmt(steel.unallocatedRawSteelPoolMT, 2)} MT Oct NG pool); ${fmt(stock.vendorSummary.totalPendingWedgesAtVendors)} pcs (${fmt(stock.vendorSummary.totalPendingRodMTAtVendors, 2)} MT) pending across CNC vendors.\n` +
-        `• Tools & Springs Stock: ${lowTools.length > 0 ? lowTools.map((t) => `${t.name} (${fmt(t.availableStock)} ${t.unit})`).join(', ') : 'All key tooling, taps, cutters & springs are at healthy stock levels.'}`;
-    }
+    // 2. Emergency Fallback ONLY if Gemini cloud API is temporarily unreachable
+    const fallbackAnswer =
+      `Live PostgreSQL Summary (Gemini cloud temporarily busy — showing direct verified metrics):\n` +
+      `• October 2026 Production: CNC ${fmt(s.cncOk)} | Tapping ${fmt(s.tappingTotal)} | Slitting ${fmt(s.overallSlitting)} | Springs ${fmt(s.springOk)}\n` +
+      `• 20MnCr5 Steel: ${fmt(steel.totalPurchasedMT, 2)} MT purchased · ${fmt(steel.sriMuruganCuttingYardAvailableMT, 2)} MT at Sri Murugan Cutting Yard · ${fmt(steel.unallocatedRawSteelPoolMT, 2)} MT unallocated pool\n` +
+      `• Vendor Pending CNC: ${fmt(stock.vendorSummary.totalPendingWedgesAtVendors)} pcs (${fmt(stock.vendorSummary.totalPendingRodMTAtVendors, 2)} MT)\n` +
+      `• Heat Treatment & Store: ${fmt(wip.pendingAtHeatTreater)} pending at HT · ${fmt(wip.readyToHeat)} ready to heat · ${fmt(wip.readyToSite)} ready to site · ${fmt(wip.sentToStoreCurrentCycle)} sent to store\n` +
+      `• Plant CAPEX (12 Machines): ₹${fmt(totalCapex)} incl. 18% GST.`;
 
     return NextResponse.json({
       ok: true,
-      engine: 'UCON Deterministic PostgreSQL Operations Engine',
-      answer,
-      spokenSummary: toSpokenText(answer),
+      engine: 'Live PostgreSQL Fallback (Gemini Busy)',
+      answer: fallbackAnswer,
+      spokenSummary: toSpokenText(fallbackAnswer),
       evidenceCards,
       evidence: {
         sourceDatabase: 'Supabase PostgreSQL (Live)',
@@ -459,7 +382,7 @@ export async function POST(req: Request) {
   } catch (error: any) {
     console.error('Ask UCON error:', error);
     return NextResponse.json(
-      { error: error.message || 'Unable to process management query.' },
+      { error: error.message || 'Unable to process query.' },
       { status: 500 }
     );
   }
