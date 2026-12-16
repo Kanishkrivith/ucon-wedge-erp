@@ -559,7 +559,7 @@ export default function DashboardPage() {
               className="ghost"
               style={{ padding: '16px', display: 'grid', gap: 4, textAlign: 'left', borderRadius: 10, border: '1.5px solid #5eead4', background: '#f0fdfa', gridColumn: '1 / -1' }}
             >
-              <b style={{ fontSize: 14, color: '#0f766e' }}>📊 FY Production Output &amp; Operating Investment (Since 2023 / 1st Machine)</b>
+              <b style={{ fontSize: 14, color: '#0f766e' }}>📊 FY Production Output &amp; Operating Investment (FY 2023–24 – Present)</b>
               <span style={{ fontSize: 11, color: '#115e59' }}>Month-by-month completed wedges vs. raw steel, job-work, tooling, labor &amp; factory rent (CAPEX excluded)</span>
             </Link>
 

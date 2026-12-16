@@ -17,29 +17,16 @@ function fmtLakhs(v: any): string {
   return `₹${fmt(num)}`;
 }
 
-const PERIOD_OPTIONS = [
-  { key: 'FROM_FIRST_MACHINE', label: 'From 1st Machine Purchase (Apr 2024 – Present)', group: 'Timeline' },
-  { key: 'PLUS_6M_FIRST_MACHINE', label: '6 Months After 1st Machine (Oct 2024 – Present)', group: 'Timeline' },
-  { key: 'MINUS_6M_FIRST_MACHINE', label: '6 Months Before 1st Machine (Oct 2023 – Present)', group: 'Timeline' },
-  { key: 'ALL_SINCE_2023', label: 'Complete History (FY 2023–24 to Present)', group: 'Timeline' },
-  { key: 'FY2023_24', label: 'FY 2023–24 (Apr 2023 – Mar 2024)', group: 'Financial Year' },
-  { key: 'FY2024_25', label: 'FY 2024–25 (Apr 2024 – Mar 2025)', group: 'Financial Year' },
-  { key: 'FY2025_26', label: 'FY 2025–26 (Apr 2025 – Mar 2026)', group: 'Financial Year' },
-  { key: 'FY2026_27', label: 'FY 2026–27 (Apr 2026 – Mar 2027)', group: 'Financial Year' },
-];
-
-const QUICK_FY_TABS = [
-  { key: 'ALL_SINCE_2023', label: 'All (2023–Now)' },
-  { key: 'FROM_FIRST_MACHINE', label: '1st Machine (Apr 24–Now)' },
-  { key: 'PLUS_6M_FIRST_MACHINE', label: '+6 Mo Post-Machine (Oct 24–Now)' },
-  { key: 'FY2023_24', label: 'FY 2023–24' },
-  { key: 'FY2024_25', label: 'FY 2024–25' },
-  { key: 'FY2025_26', label: 'FY 2025–26' },
-  { key: 'FY2026_27', label: 'FY 2026–27' },
+const FY_OPTIONS = [
+  { key: 'FY2023_24', label: 'FY 2023–24 (Apr 2023 – Mar 2024)', shortLabel: 'FY 2023–24' },
+  { key: 'FY2024_25', label: 'FY 2024–25 (Apr 2024 – Mar 2025)', shortLabel: 'FY 2024–25' },
+  { key: 'FY2025_26', label: 'FY 2025–26 (Apr 2025 – Mar 2026)', shortLabel: 'FY 2025–26' },
+  { key: 'FY2026_27', label: 'FY 2026–27 (Apr 2026 – Mar 2027)', shortLabel: 'FY 2026–27' },
+  { key: 'ALL_SINCE_2023', label: 'All Years (FY 2023–24 – Present)', shortLabel: 'All Years' },
 ];
 
 export default function ManagementReportPage() {
-  const [period, setPeriod] = useState<string>('FROM_FIRST_MACHINE');
+  const [period, setPeriod] = useState<string>('ALL_SINCE_2023');
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string>('');
@@ -181,7 +168,6 @@ export default function ManagementReportPage() {
 
   const months: any[] = data?.months || [];
   const totals = data?.totals;
-  const milestones = data?.milestones;
   const fy2324 = data?.fyComparison?.fy2324;
   const fy2425 = data?.fyComparison?.fy2425;
   const fy2526 = data?.fyComparison?.fy2526;
@@ -250,74 +236,59 @@ export default function ManagementReportPage() {
         </div>
       </div>
 
-      {/* Financial Year Dropdown + Quick Window Tabs + Machine Milestone Reference */}
+      {/* Clean Financial Year Dropdown & Quick Tabs (FY 2023-24 onwards) */}
       <div
         className="panel"
         style={{
           marginBottom: 16,
           padding: '12px 16px',
           display: 'flex',
-          flexDirection: 'column',
-          gap: 10,
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 12,
           background: '#f8fafc',
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <label style={{ fontSize: 12, fontWeight: 800, color: '#0b2345', display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span>Financial Year / Period:</span>
-              <select
-                value={period}
-                onChange={(e) => setPeriod(e.target.value)}
-                style={{
-                  padding: '8px 12px',
-                  borderRadius: 8,
-                  border: '1.5px solid #0b2345',
-                  fontWeight: 800,
-                  fontSize: 12.5,
-                  background: '#ffffff',
-                  color: '#0b2345',
-                  minWidth: 290,
-                }}
-              >
-                <optgroup label="Plant Milestones & Full Timeline">
-                  {PERIOD_OPTIONS.filter((o) => o.group === 'Timeline').map((opt) => (
-                    <option key={opt.key} value={opt.key}>{opt.label}</option>
-                  ))}
-                </optgroup>
-                <optgroup label="Individual Financial Years (Since 2023)">
-                  {PERIOD_OPTIONS.filter((o) => o.group === 'Financial Year').map((opt) => (
-                    <option key={opt.key} value={opt.key}>{opt.label}</option>
-                  ))}
-                </optgroup>
-              </select>
-            </label>
-          </div>
-
-          <div style={{ fontSize: 11.5, color: '#334155', fontWeight: 600 }}>
-            🏭 <b>1st Machine PO:</b> {milestones?.firstMachinePoDate || '2024-04-01'} ({milestones?.firstMachineName || 'Slitting #1 & Tapping #1'}) ·{' '}
-            <b>1st Invoice:</b> {milestones?.firstMachineInvoiceDate || '2024-07-06'} ·{' '}
-            <b>+6 Mo Window:</b> {milestones?.sixMonthsAfterFirstMachine || '2024-10'}
-          </div>
-        </div>
+        <label style={{ fontSize: 12.5, fontWeight: 800, color: '#0b2345', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span>Financial Year:</span>
+          <select
+            value={period}
+            onChange={(e) => setPeriod(e.target.value)}
+            style={{
+              padding: '8px 12px',
+              borderRadius: 8,
+              border: '1.5px solid #0b2345',
+              fontWeight: 800,
+              fontSize: 12.5,
+              background: '#ffffff',
+              color: '#0b2345',
+              minWidth: 250,
+            }}
+          >
+            {FY_OPTIONS.map((opt) => (
+              <option key={opt.key} value={opt.key}>{opt.label}</option>
+            ))}
+          </select>
+        </label>
 
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-          {QUICK_FY_TABS.map((opt) => (
+          {FY_OPTIONS.map((opt) => (
             <button
               key={opt.key}
               type="button"
               onClick={() => setPeriod(opt.key)}
               style={{
-                padding: '6px 12px',
+                padding: '7px 13px',
                 borderRadius: 8,
-                fontSize: 11.5,
+                fontSize: 12,
                 fontWeight: 800,
                 border: period === opt.key ? '1.5px solid #0b2345' : '1px solid #cbd5e1',
                 background: period === opt.key ? '#0b2345' : '#ffffff',
                 color: period === opt.key ? '#ffffff' : '#1e293b',
               }}
             >
-              {opt.label}
+              {opt.shortLabel}
             </button>
           ))}
         </div>
@@ -528,7 +499,7 @@ export default function ManagementReportPage() {
             key: 'FY2024_25',
             fy: 'FY 2024–25',
             span: 'Apr 2024 – Mar 2025',
-            tag: '1st Machines & Trials',
+            tag: 'Initial Operations',
             sum: fy2425,
             highlight: false,
           },
