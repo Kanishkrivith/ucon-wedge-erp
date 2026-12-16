@@ -2,6 +2,7 @@
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import UconAiCopilot from './_components/UconAiCopilot';
 
 const nav = [
   ['/dashboard', '⌂', 'Command Center'],
@@ -31,6 +32,7 @@ export default function ERPLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [user, setUser] = useState<any>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
 
   useEffect(() => {
     fetch('/api/auth/me')
@@ -143,7 +145,7 @@ export default function ERPLayout({ children }: { children: React.ReactNode }) {
       </div>
 
       {/* Main ERP Area */}
-      <main className="erp-main">
+      <main className={`erp-main ${aiOpen ? 'ai-docked' : ''}`}>
         <header className="erp-header">
           <div className="header-left">
             <button
@@ -158,9 +160,20 @@ export default function ERPLayout({ children }: { children: React.ReactNode }) {
               <div className="header-title">{activeNav?.[2] || 'ERP'}</div>
             </div>
           </div>
-          <div className="user-pill">
-            <span>{user?.name || 'Staff User'}</span>
-            <small>{user?.role || 'User'}</small>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <button
+              type="button"
+              className="header-ai-btn"
+              onClick={() => setAiOpen(!aiOpen)}
+              title="Toggle UCON MD Executive AI Copilot (Type or Speak Audio)"
+            >
+              <span>🤖</span>
+              <span>{aiOpen ? 'Hide MD AI' : 'MD AI · 🎙️ Voice'}</span>
+            </button>
+            <div className="user-pill">
+              <span>{user?.name || 'Staff User'}</span>
+              <small>{user?.role || 'User'}</small>
+            </div>
           </div>
         </header>
 
@@ -179,6 +192,13 @@ export default function ERPLayout({ children }: { children: React.ReactNode }) {
             </Link>
           ))}
           <button
+            className={`mobile-bottom-tab ${aiOpen ? 'active' : ''}`}
+            onClick={() => setAiOpen(!aiOpen)}
+          >
+            <span className="tab-icon">🤖</span>
+            <span className="tab-label">MD AI</span>
+          </button>
+          <button
             className={`mobile-bottom-tab ${drawerOpen ? 'active' : ''}`}
             onClick={() => setDrawerOpen(!drawerOpen)}
           >
@@ -187,6 +207,9 @@ export default function ERPLayout({ children }: { children: React.ReactNode }) {
           </button>
         </nav>
       </main>
+
+      {/* Right-Side Persistent MD Executive AI Copilot Toolbar (Every Page) */}
+      <UconAiCopilot open={aiOpen} onToggle={setAiOpen} />
     </div>
   );
 }

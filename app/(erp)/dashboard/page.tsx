@@ -2,7 +2,7 @@
 
 import { useERP, Stat } from '../_components/ModulePage';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 
 const PRESET_QUERIES = [
   'What is the current status of production?',
@@ -29,27 +29,102 @@ export default function DashboardPage() {
   const [question, setQuestion] = useState('');
   const [asking, setAsking] = useState(false);
   const [aiResponse, setAiResponse] = useState<any>(null);
+  const [listening, setListening] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const [voiceErr, setVoiceErr] = useState('');
+  const recRef = useRef<any>(null);
 
-  async function handleAsk(queryText: string) {
+  function speakBrief(text: string) {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (speaking) {
+      window.speechSynthesis.cancel();
+      setSpeaking(false);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'en-IN';
+    u.rate = 1.02;
+    const voices = window.speechSynthesis.getVoices();
+    const vIn = voices.find((v) => v.lang.toLowerCase().includes('en-in')) || voices.find((v) => v.lang.toLowerCase().startsWith('en'));
+    if (vIn) u.voice = vIn;
+    u.onstart = () => setSpeaking(true);
+    u.onend = () => setSpeaking(false);
+    u.onerror = () => setSpeaking(false);
+    window.speechSynthesis.speak(u);
+  }
+
+  async function handleAsk(queryText: string, viaVoice = false) {
     const q = queryText || question;
     if (!q.trim()) return;
 
     setAsking(true);
     setAiResponse(null);
+    setVoiceErr('');
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      setSpeaking(false);
+    }
 
     try {
       const res = await fetch('/api/erp/ask', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: q }),
+        body: JSON.stringify({ query: q, currentPage: '/dashboard' }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to get answer');
-      setAiResponse({ question: q, ...data });
+      setAiResponse({ question: q, viaVoice, ...data });
+      if (viaVoice && (data.spokenSummary || data.answer)) {
+        speakBrief(data.spokenSummary || data.answer);
+      }
     } catch (err: any) {
       setAiResponse({ question: q, answer: `Error: ${err.message}` });
     } finally {
       setAsking(false);
+    }
+  }
+
+  function toggleVoiceMic() {
+    setVoiceErr('');
+    if (listening && recRef.current) {
+      recRef.current.stop();
+      setListening(false);
+      return;
+    }
+    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SR) {
+      setVoiceErr('Voice audio requires Chrome, Edge, or Safari.');
+      return;
+    }
+    try {
+      const rec = new SR();
+      rec.lang = 'en-IN';
+      rec.continuous = false;
+      rec.interimResults = true;
+      let latest = '';
+      rec.onstart = () => setListening(true);
+      rec.onresult = (ev: any) => {
+        let txt = '';
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          txt += ev.results[i][0]?.transcript || '';
+        }
+        latest = txt.trim();
+        setQuestion(latest);
+      };
+      rec.onerror = (ev: any) => {
+        setListening(false);
+        if (ev.error === 'not-allowed') setVoiceErr('Microphone permission blocked. Allow mic in browser address bar.');
+      };
+      rec.onend = () => {
+        setListening(false);
+        if (latest.length > 1) handleAsk(latest, true);
+      };
+      recRef.current = rec;
+      rec.start();
+    } catch (e: any) {
+      setListening(false);
+      setVoiceErr(e.message || 'Microphone failed to start.');
     }
   }
 
@@ -101,6 +176,171 @@ export default function DashboardPage() {
           color="#b45309"
         />
       </div>
+
+      {/* Ask UCON Management Intelligence — TOP HERO PANEL ON DASHBOARD (Voice + Text) */}
+      <section
+        className="panel"
+        style={{
+          margin: '18px 0',
+          background: 'linear-gradient(180deg, #ffffff, #f0f7ff)',
+          border: '2px solid #3b82f6',
+          boxShadow: '0 6px 24px rgba(37, 99, 235, 0.1)',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <div className="eyebrow" style={{ color: '#1d4ed8' }}>MD EXECUTIVE AI OPERATIONS AGENT · TYPE OR SPEAK BY VOICE AUDIO</div>
+            <h2 style={{ margin: '2px 0 0', fontSize: 19, color: 'var(--navy)' }}>
+              🤖 Ask UCON AI — Managing Director Production Brief &amp; Live Intelligence
+            </h2>
+            <small className="muted">Tap the 🎙️ Microphone to ask by voice OR type any question about production, 20MnCr5 steel at Sri Murugan, vendor pending rods, heat treatment, tooling stock &amp; costing.</small>
+          </div>
+          <span className="badge green">Live Grounded AI + Voice</span>
+        </div>
+
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className={`ai-mic-btn ${listening ? 'listening' : ''}`}
+            onClick={toggleVoiceMic}
+            title={listening ? 'Stop Listening' : 'Tap to Speak Your Question by Voice (Audio)'}
+            style={{ width: 46, height: 46 }}
+          >
+            {listening ? '⏹' : '🎙️'}
+          </button>
+          <input
+            style={{
+              flex: 1,
+              minWidth: 240,
+              padding: '12px 14px',
+              border: listening ? '1.5px solid #dc2626' : '1.5px solid #cbd5e1',
+              borderRadius: 10,
+              fontSize: 13,
+              outline: 'none',
+              background: '#ffffff',
+            }}
+            placeholder={
+              listening
+                ? '🎙️ Listening… Speak your production, steel, vendor, or tools question now!'
+                : 'Type or tap 🎙️ Speak to ask live production status, steel at Sri Murugan, vendor pending, tools, or costing...'
+            }
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') handleAsk(question);
+            }}
+          />
+          <button
+            className="primary"
+            style={{ padding: '0 20px', height: 46, borderRadius: 10 }}
+            disabled={asking}
+            onClick={() => handleAsk(question)}
+          >
+            {asking ? 'Analyzing…' : 'Ask UCON AI'}
+          </button>
+          <button
+            type="button"
+            className="ghost"
+            style={{ padding: '0 14px', height: 46, borderRadius: 10, background: '#eff6ff', border: '1px solid #93c5fd', color: '#1e3a8a', fontWeight: 750 }}
+            onClick={() => window.dispatchEvent(new CustomEvent('ucon-open-ai'))}
+          >
+            Open Side Copilot →
+          </button>
+        </div>
+
+        {voiceErr && (
+          <div style={{ marginTop: 8, fontSize: 11.5, color: '#b91c1c', fontWeight: 600 }}>⚠ {voiceErr}</div>
+        )}
+
+        {/* Preset Query Chips */}
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 12 }}>
+          <span style={{ fontSize: 11, fontWeight: 750, color: 'var(--muted)', alignSelf: 'center', marginRight: 4 }}>
+            Quick MD Briefs:
+          </span>
+          {PRESET_QUERIES.map((q, idx) => (
+            <button
+              key={idx}
+              type="button"
+              className="ghost"
+              style={{
+                fontSize: 11.5,
+                padding: '6px 11px',
+                borderRadius: 20,
+                background: '#ffffff',
+                border: '1px solid #cbd5e1',
+                color: '#0f172a',
+              }}
+              onClick={() => {
+                setQuestion(q);
+                handleAsk(q);
+              }}
+            >
+              {q}
+            </button>
+          ))}
+        </div>
+
+        {/* AI Answer Display */}
+        {aiResponse && (
+          <div
+            style={{
+              marginTop: 16,
+              padding: 16,
+              background: '#f0fdf4',
+              border: '1.5px solid #86efac',
+              borderRadius: 12,
+              animation: 'fadeIn 0.2s ease',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
+              <div style={{ fontSize: 11, fontWeight: 800, color: '#166534', textTransform: 'uppercase' }}>
+                {aiResponse.viaVoice ? '🎙️ VOICE Q: ' : 'Q: '}&ldquo;{aiResponse.question}&rdquo;
+              </div>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <button
+                  type="button"
+                  onClick={() => speakBrief(aiResponse.spokenSummary || aiResponse.answer)}
+                  style={{
+                    background: speaking ? '#fee2e2' : '#ffffff',
+                    color: speaking ? '#b91c1c' : '#166534',
+                    border: '1px solid #86efac',
+                    borderRadius: 7,
+                    padding: '4px 10px',
+                    fontSize: 11,
+                    fontWeight: 800,
+                  }}
+                >
+                  {speaking ? '⏹ Stop Audio' : '🔊 Listen to Brief'}
+                </button>
+                {aiResponse.engine && (
+                  <span className="badge green" style={{ fontSize: 10 }}>{aiResponse.engine}</span>
+                )}
+              </div>
+            </div>
+            <div style={{ fontSize: 13.5, color: '#14532d', lineHeight: 1.6, fontWeight: 600, whiteSpace: 'pre-line' }}>
+              {aiResponse.answer}
+            </div>
+
+            {Array.isArray(aiResponse.evidenceCards) && aiResponse.evidenceCards.length > 0 && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 8, marginTop: 12 }}>
+                {aiResponse.evidenceCards.map((c: any, i: number) => (
+                  <div key={i} style={{ background: '#ffffff', border: '1px solid #bbf7d0', borderRadius: 8, padding: '8px 10px' }}>
+                    <div style={{ fontSize: 10, fontWeight: 800, color: '#166534', textTransform: 'uppercase' }}>{c.label}</div>
+                    <div style={{ fontSize: 15, fontWeight: 900, color: '#0f172a', marginTop: 2 }}>{c.value}</div>
+                    <div style={{ fontSize: 10.5, color: '#475569' }}>{c.sub}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {aiResponse.evidence && (
+              <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid #dcfce7', fontSize: 11, color: '#15803d' }}>
+                <b>Verified Database Source:</b> {aiResponse.evidence.sourceDatabase || 'PostgreSQL'} · Latest Log: {aiResponse.evidence.latestProductionDate || '2026-10-31'} · Unique Docs: {aiResponse.evidence.uniqueDocumentsVerified || 526} ({aiResponse.evidence.duplicatesExcluded || 9} duplicates excluded)
+              </div>
+            )}
+          </div>
+        )}
+      </section>
 
       {/* Dedicated Plant Machinery & CAPEX Investment Breakdown Panel on Dashboard */}
       <section
@@ -218,8 +458,8 @@ export default function DashboardPage() {
         {capexMachines.length > 0 && (
           <div className="table-wrap" style={{ background: '#ffffff', borderRadius: 10, border: '1px solid #e2e8f0' }}>
             <table style={{ width: '100%', fontSize: 12 }}>
-              <thead>
-                <tr style={{ background: '#f8fafc' }}>
+              <thead className="navy-head">
+                <tr>
                   <th>Code</th>
                   <th>Machine Name</th>
                   <th>Supplier / Make</th>
@@ -265,127 +505,6 @@ export default function DashboardPage() {
                 </tr>
               </tbody>
             </table>
-          </div>
-        )}
-      </section>
-
-      {/* Ask UCON Management Intelligence (Sections 55, 56, 80) */}
-      <section
-        className="panel"
-        style={{
-          margin: '18px 0',
-          background: 'linear-gradient(180deg, #ffffff, #f9fbff)',
-          border: '1.5px solid #bfdbfe',
-          boxShadow: '0 4px 20px rgba(47, 111, 237, 0.06)',
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-          <div>
-            <div className="eyebrow" style={{ color: 'var(--blue)' }}>MD EXECUTIVE AI OPERATIONS AGENT · LIVE POSTGRESQL + GEMINI</div>
-            <h2 style={{ margin: '2px 0 0', fontSize: 18, color: 'var(--navy)' }}>
-              Ask UCON AI — Managing Director Command Briefing
-            </h2>
-            <small className="muted">Ask live status of production, machine shifts, 20MnCr5 steel at Sri Murugan, vendor pending balances, heat treatment, tooling stock &amp; wedge costing.</small>
-          </div>
-          <span className="badge green">Live Grounded AI Agent</span>
-        </div>
-
-        <div style={{ display: 'flex', gap: 8 }}>
-          <input
-            style={{
-              flex: 1,
-              padding: '12px 14px',
-              border: '1px solid #cbd5e1',
-              borderRadius: 10,
-              fontSize: 13,
-              outline: 'none',
-              background: '#ffffff',
-            }}
-            placeholder="Ask about cost per wedge, machine investments, CNC rates, tooling, or suppliers..."
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') handleAsk(question);
-            }}
-          />
-          <button
-            className="primary"
-            style={{ padding: '0 20px', borderRadius: 10 }}
-            disabled={asking}
-            onClick={() => handleAsk(question)}
-          >
-            {asking ? 'Querying…' : 'Ask UCON'}
-          </button>
-        </div>
-
-        {/* Preset Query Chips */}
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 12 }}>
-          <span style={{ fontSize: 11, fontWeight: 750, color: 'var(--muted)', alignSelf: 'center', marginRight: 4 }}>
-            Sample Prompts:
-          </span>
-          {PRESET_QUERIES.map((q, idx) => (
-            <button
-              key={idx}
-              type="button"
-              className="ghost"
-              style={{
-                fontSize: 11,
-                padding: '5px 10px',
-                borderRadius: 20,
-                background: '#f1f5f9',
-                border: '1px solid #e2e8f0',
-              }}
-              onClick={() => {
-                setQuestion(q);
-                handleAsk(q);
-              }}
-            >
-              {q}
-            </button>
-          ))}
-        </div>
-
-        {/* AI Answer Display */}
-        {aiResponse && (
-          <div
-            style={{
-              marginTop: 16,
-              padding: 16,
-              background: '#f0fdf4',
-              border: '1px solid #bbf7d0',
-              borderRadius: 12,
-              animation: 'fadeIn 0.2s ease',
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, flexWrap: 'wrap', gap: 6 }}>
-              <div style={{ fontSize: 11, fontWeight: 800, color: '#166534', textTransform: 'uppercase' }}>
-                Q: &ldquo;{aiResponse.question}&rdquo;
-              </div>
-              {aiResponse.engine && (
-                <span className="badge green" style={{ fontSize: 10 }}>{aiResponse.engine}</span>
-              )}
-            </div>
-            <div style={{ fontSize: 13.5, color: '#14532d', lineHeight: 1.6, fontWeight: 600, whiteSpace: 'pre-line' }}>
-              {aiResponse.answer}
-            </div>
-
-            {Array.isArray(aiResponse.evidenceCards) && aiResponse.evidenceCards.length > 0 && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 8, marginTop: 12 }}>
-                {aiResponse.evidenceCards.map((c: any, i: number) => (
-                  <div key={i} style={{ background: '#ffffff', border: '1px solid #bbf7d0', borderRadius: 8, padding: '8px 10px' }}>
-                    <div style={{ fontSize: 10, fontWeight: 800, color: '#166534', textTransform: 'uppercase' }}>{c.label}</div>
-                    <div style={{ fontSize: 15, fontWeight: 900, color: '#0f172a', marginTop: 2 }}>{c.value}</div>
-                    <div style={{ fontSize: 10.5, color: '#475569' }}>{c.sub}</div>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            {aiResponse.evidence && (
-              <div style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid #dcfce7', fontSize: 11, color: '#15803d' }}>
-                <b>Verified Database Source:</b> {aiResponse.evidence.sourceDatabase || 'PostgreSQL'} · Latest Log: {aiResponse.evidence.latestProductionDate || '2026-10-31'} · Unique Docs: {aiResponse.evidence.uniqueDocumentsVerified || 526} ({aiResponse.evidence.duplicatesExcluded || 9} duplicates excluded)
-              </div>
-            )}
           </div>
         )}
       </section>

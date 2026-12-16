@@ -254,18 +254,18 @@ export default function InventoryStockBalancePage() {
 
         <div className="table-wrap" style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', fontSize: 12.5 }}>
-            <thead>
-              <tr style={{ background: '#0b2345', color: '#fff' }}>
-                <th style={{ color: '#fff' }}>CNC Vendor / Unit</th>
-                <th style={{ color: '#fff' }}>Role</th>
-                <th style={{ color: '#fff', textAlign: 'right' }}>Rods Given (MT)</th>
-                <th style={{ color: '#fff', textAlign: 'right' }}>Expected Wedges</th>
-                <th style={{ color: '#fff', textAlign: 'right' }}>Returned (All-Time)</th>
-                <th style={{ color: '#fff', textAlign: 'right' }}>Oct 2026 Returned</th>
-                <th style={{ color: '#fff', textAlign: 'right' }}>Pending Wedges</th>
-                <th style={{ color: '#fff', textAlign: 'right' }}>Pending Rod (MT)</th>
-                <th style={{ color: '#fff', minWidth: 140 }}>Completion</th>
-                <th style={{ color: '#fff' }}>Status</th>
+            <thead className="navy-head">
+              <tr>
+                <th>CNC Vendor / Unit</th>
+                <th>Role</th>
+                <th style={{ textAlign: 'right' }}>Rods Given<small>(MT)</small></th>
+                <th style={{ textAlign: 'right' }}>Expected<small>Wedges</small></th>
+                <th style={{ textAlign: 'right' }}>Returned<small>All-Time</small></th>
+                <th style={{ textAlign: 'right' }}>Oct 2026<small>Returned</small></th>
+                <th style={{ textAlign: 'right' }}>Pending<small>Wedges</small></th>
+                <th style={{ textAlign: 'right' }}>Pending<small>Rod (MT)</small></th>
+                <th style={{ minWidth: 140 }}>Completion</th>
+                <th>Status</th>
               </tr>
             </thead>
             <tbody>
@@ -422,8 +422,8 @@ export default function InventoryStockBalancePage() {
 
         <div className="table-wrap" style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', fontSize: 12.5 }}>
-            <thead>
-              <tr style={{ background: '#f8fafc' }}>
+            <thead className="navy-head">
+              <tr>
                 <th>Tool / Consumable</th>
                 <th>Category</th>
                 <th style={{ textAlign: 'right' }}>Verified Purchased</th>
@@ -461,9 +461,9 @@ export default function InventoryStockBalancePage() {
                       {t.status === 'LOW_STOCK' ? 'REORDER NOW' : t.status === 'WATCH' ? 'WATCH' : 'HEALTHY'}
                     </span>
                   </td>
-                  <td style={{ fontSize: 11, maxWidth: 280 }}>
+                  <td style={{ fontSize: 11.5, minWidth: 210, maxWidth: 300, whiteSpace: 'normal', lineHeight: 1.35 }}>
                     <div><b>{t.vendors}</b></div>
-                    <div style={{ color: '#64748b' }}>{t.regrindNote}</div>
+                    <div style={{ color: '#475569' }}>{t.regrindNote}</div>
                   </td>
                 </tr>
               ))}

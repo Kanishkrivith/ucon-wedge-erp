@@ -38,8 +38,6 @@ export default function DailyProductionPage() {
   const [form, setForm] = useState({ ...EMPTY_FORM });
   const [saving, setSaving] = useState<boolean>(false);
   const [saveMsg, setSaveMsg] = useState<string>('');
-  const [aiBrief, setAiBrief] = useState<string>('');
-  const [aiLoading, setAiLoading] = useState<boolean>(false);
 
   const loadMonth = useCallback(async (m: string) => {
     setLoading(true);
@@ -123,24 +121,15 @@ export default function DailyProductionPage() {
     }
   }
 
-  async function runProductionAiBrief() {
-    setAiLoading(true);
-    setAiBrief('');
-    try {
-      const res = await fetch('/api/erp/ask', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          query: 'Give Managing Director a complete production status briefing including machine output, WIP bottlenecks, vendor pending stock, and tools availability.',
-        }),
-      });
-      const json = await res.json();
-      setAiBrief(json.answer || json.error || 'Unable to generate AI briefing.');
-    } catch (e: any) {
-      setAiBrief(`Error: ${e.message}`);
-    } finally {
-      setAiLoading(false);
-    }
+  function runProductionAiBrief() {
+    window.dispatchEvent(
+      new CustomEvent('ucon-open-ai', {
+        detail: {
+          query:
+            'Give Managing Director a complete live production brief for October 2026 including machine output, shifts, leaves/downtime, WIP bottlenecks, steel stock at Sri Murugan, vendor pending balances, and tools availability.',
+        },
+      })
+    );
   }
 
   const sum = payload?.summary;
@@ -196,7 +185,6 @@ export default function DailyProductionPage() {
           <button
             className="ghost"
             onClick={runProductionAiBrief}
-            disabled={aiLoading}
             style={{
               padding: '9px 14px',
               borderRadius: 8,
@@ -206,7 +194,7 @@ export default function DailyProductionPage() {
               fontWeight: 700,
             }}
           >
-            {aiLoading ? '🤖 Analyzing…' : '🤖 MD AI Production Brief'}
+            🤖 MD AI Production Brief
           </button>
 
           <Link
@@ -226,26 +214,6 @@ export default function DailyProductionPage() {
           </Link>
         </div>
       </div>
-
-      {/* Inline AI Production Briefing Box */}
-      {aiBrief && (
-        <div
-          className="panel"
-          style={{
-            marginBottom: 16,
-            background: 'linear-gradient(135deg, #eff6ff 0%, #f0fdf4 100%)',
-            border: '1.5px solid #60a5fa',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-            <b style={{ color: '#1e3a8a', fontSize: 13 }}>🤖 UCON MD AI Operations Briefing (Grounded in Live PostgreSQL)</b>
-            <button className="ghost" style={{ fontSize: 11, padding: '3px 8px' }} onClick={() => setAiBrief('')}>
-              Dismiss
-            </button>
-          </div>
-          <div style={{ whiteSpace: 'pre-line', fontSize: 13, lineHeight: 1.6, color: '#0f172a' }}>{aiBrief}</div>
-        </div>
-      )}
 
       {/* Day-In / Day-Out Entry Form */}
       {showEntryForm && (
@@ -645,22 +613,22 @@ export default function DailyProductionPage() {
         ) : (
           <div className="table-wrap" style={{ overflowX: 'auto' }}>
             <table style={{ width: '100%', fontSize: 12, borderCollapse: 'collapse' }}>
-              <thead>
-                <tr style={{ background: '#0b2345', color: '#ffffff' }}>
-                  <th style={{ color: '#fff' }}>Date</th>
-                  <th style={{ color: '#fff', textAlign: 'center' }}>Shifts</th>
-                  <th style={{ color: '#fff', textAlign: 'right' }}>CNC<br /><small style={{ opacity: 0.75 }}>Ace</small></th>
-                  <th style={{ color: '#fff', textAlign: 'right' }}>TAP 1<br /><small style={{ opacity: 0.75 }}>D + N</small></th>
-                  <th style={{ color: '#fff', textAlign: 'right' }}>TAP 2<br /><small style={{ opacity: 0.75 }}>D + N</small></th>
-                  <th style={{ color: '#fff', textAlign: 'right' }}>TAP 3<br /><small style={{ opacity: 0.75 }}>D + N</small></th>
-                  <th style={{ color: '#fff', textAlign: 'right' }}>SLIT 1<br /><small style={{ opacity: 0.75 }}>D + N</small></th>
-                  <th style={{ color: '#fff', textAlign: 'right' }}>SLIT 2<br /><small style={{ opacity: 0.75 }}>D + N</small></th>
-                  <th style={{ color: '#fff', textAlign: 'right' }}>SLIT 3<br /><small style={{ opacity: 0.75 }}>D + N</small></th>
-                  <th style={{ color: '#fff', textAlign: 'right' }}>Slit<br /><small style={{ opacity: 0.75 }}>Total</small></th>
-                  <th style={{ color: '#fff', textAlign: 'right' }}>Spring<br /><small style={{ opacity: 0.75 }}>D + N</small></th>
-                  <th style={{ color: '#fff', textAlign: 'right' }}>Store / HT</th>
-                  <th style={{ color: '#fff' }}>Operator / Leave / Downtime Notes</th>
-                  <th style={{ color: '#fff' }}></th>
+              <thead className="navy-head">
+                <tr>
+                  <th>Date</th>
+                  <th style={{ textAlign: 'center' }}>Shifts</th>
+                  <th style={{ textAlign: 'right' }}>CNC<small>Ace</small></th>
+                  <th style={{ textAlign: 'right' }}>TAP 1<small>D + N</small></th>
+                  <th style={{ textAlign: 'right' }}>TAP 2<small>D + N</small></th>
+                  <th style={{ textAlign: 'right' }}>TAP 3<small>D + N</small></th>
+                  <th style={{ textAlign: 'right' }}>SLIT 1<small>D + N</small></th>
+                  <th style={{ textAlign: 'right' }}>SLIT 2<small>D + N</small></th>
+                  <th style={{ textAlign: 'right' }}>SLIT 3<small>D + N</small></th>
+                  <th style={{ textAlign: 'right' }}>Slit<small>Total</small></th>
+                  <th style={{ textAlign: 'right' }}>Spring<small>D + N</small></th>
+                  <th style={{ textAlign: 'right' }}>Store / HT</th>
+                  <th>Operator / Leave / Downtime Notes</th>
+                  <th style={{ textAlign: 'center' }}>Action</th>
                 </tr>
               </thead>
               <tbody>
@@ -770,16 +738,16 @@ export default function DailyProductionPage() {
                         )}
                         {!r.store_dispatched_qty && !r.ht_sent_qty && !r.ht_received_qty && '—'}
                       </td>
-                      <td style={{ fontSize: 11, maxWidth: 260 }}>
-                        {r.operator_notes && <div>{r.operator_notes}</div>}
+                      <td style={{ fontSize: 11.5, minWidth: 200, maxWidth: 280, whiteSpace: 'normal', lineHeight: 1.35 }}>
+                        {r.operator_notes && <div style={{ color: '#0f172a' }}>{r.operator_notes}</div>}
                         {r.downtime_notes && (
-                          <div style={{ color: '#b91c1c', fontWeight: 600 }}>⚠ {r.downtime_notes}</div>
+                          <div style={{ color: '#b91c1c', fontWeight: 700, marginTop: 2 }}>⚠ {r.downtime_notes}</div>
                         )}
                       </td>
-                      <td>
+                      <td style={{ textAlign: 'center' }}>
                         <button
                           className="ghost"
-                          style={{ fontSize: 11, padding: '3px 8px' }}
+                          style={{ fontSize: 11, padding: '4px 10px', fontWeight: 700 }}
                           onClick={() => editRow(r)}
                         >
                           Edit
