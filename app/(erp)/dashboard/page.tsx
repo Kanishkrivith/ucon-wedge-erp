@@ -247,7 +247,7 @@ export default function DashboardPage() {
         {/* Preset Query Chips */}
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 12 }}>
           <span style={{ fontSize: 11, fontWeight: 750, color: 'var(--muted)', alignSelf: 'center', marginRight: 4 }}>
-            Quick MD Briefs:
+            Quick Briefs:
           </span>
           {PRESET_QUERIES.map((q, idx) => (
             <button
