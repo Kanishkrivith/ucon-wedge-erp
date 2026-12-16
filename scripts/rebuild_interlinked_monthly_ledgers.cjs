@@ -260,15 +260,24 @@ async function main() {
       }
     }
 
-    function findMatchingInvoiceDoc(invNo) {
+    function findMatchingInvoiceDoc(invNo, normVendorName) {
       if (!invNo) return null;
       const clean = String(invNo).replace(/[^A-Z0-9]/gi, '').toUpperCase();
       if (!clean) return null;
-      if (invDocByNum.has(clean)) return invDocByNum.get(clean);
-      // Try suffix match
-      for (const [k, d] of invDocByNum.entries()) {
-        if (clean.length >= 3 && (k.endsWith(clean) || clean.endsWith(k))) return d;
+      const targetV = normalizeVendorName(normVendorName || '').slice(0, 8);
+      // 1. Strict vendor + invoice match first
+      for (const d of activeDocsRes.rows) {
+        if (d.document_type !== 'INVOICE' || num(d.total_amount) <= 0) continue;
+        const dv = normalizeVendorName(d.vendor_name || '').slice(0, 8);
+        if (targetV && dv && dv !== targetV) continue;
+        const dClean = String(d.document_number || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+        if (!dClean) continue;
+        if (dClean === clean || (clean.length >= 3 && (dClean.endsWith(clean) || dClean.includes(clean)))) {
+          return d;
+        }
       }
+      // 2. Exact full invoice number match fallback (only for >= 5 chars)
+      if (clean.length >= 5 && invDocByNum.has(clean)) return invDocByNum.get(clean);
       return null;
     }
 
@@ -303,7 +312,7 @@ async function main() {
 
       const qtyTon = num(r[12]) || (num(r[13]) / 1000);
       const weightKg = num(r[13]) || Math.round(qtyTon * 1000);
-      const matchedDoc = findMatchingInvoiceDoc(invNo);
+      const matchedDoc = findMatchingInvoiceDoc(invNo, normVendor);
 
       // Determine verified base cost & GST (from scanned invoice if present, else from verified steel PO rate)
       let baseAmt = matchedDoc ? num(matchedDoc.taxable_value) : 0;
@@ -364,7 +373,7 @@ async function main() {
 
     // Add NG Sales Inv 601 (2025-10-24, 5.25 MT = 5,250 kg, ₹3,43,085 taxable) from verified Scanned Docs if not in RM tab
     if (!seenSteelInv.has('601')) {
-      const doc601 = findMatchingInvoiceDoc('601');
+      const doc601 = findMatchingInvoiceDoc('601', 'NG SALES CORPORATION');
       if (doc601) {
         await client.query(`
           INSERT INTO inward_registry (
@@ -399,7 +408,7 @@ async function main() {
       const normVendor = normalizeVendorName(supplierRaw);
       const vendorId = vendorByNorm.get(normVendor) || null;
       const weightKg = Number((qtyPcs * 0.057).toFixed(2)); // actual finished wedge weight ~57g
-      const matchedDoc = findMatchingInvoiceDoc(invNo);
+      const matchedDoc = findMatchingInvoiceDoc(invNo, normVendor);
 
       await client.query(`
         INSERT INTO inward_registry (
@@ -450,7 +459,7 @@ async function main() {
       const normVendor = normalizeVendorName(supplierRaw);
       const vendorId = vendorByNorm.get(normVendor) || null;
       const weightKg = Number((qtyPcs * 0.057).toFixed(2));
-      const matchedDoc = findMatchingInvoiceDoc(invNo);
+      const matchedDoc = findMatchingInvoiceDoc(invNo, normVendor);
 
       await client.query(`
         INSERT INTO inward_registry (
