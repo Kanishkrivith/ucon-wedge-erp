@@ -33,7 +33,7 @@ export async function GET(req: Request) {
     const url = new URL(req.url);
     const requestedMonth = url.searchParams.get('month') || '';
 
-    const [inwRes, outRes, expRes, capexRes, poRes, dupDocsRes, docStatsRes, linesRes] = await Promise.all([
+    const [inwRes, outRes, expRes, capexRes, poRes, dupDocsRes, docStatsRes, linesRes, prodRecRes] = await Promise.all([
       pool.query(`
         SELECT
           i.id, i.grin_no, i.entry_date, i.supplier_name,
@@ -112,6 +112,13 @@ export async function GET(req: Request) {
         JOIN documents d ON d.id = l.document_id
         WHERE d.is_duplicate = false AND d.document_type = 'INVOICE'
       `),
+      pool.query(`
+        SELECT
+          month_key, official_cnc_ok, official_tap1_ok, official_tap2_ok, official_tap3_ok,
+          official_overall_slitting, official_spring_ok, cnc_input_total,
+          ht_done_qty, ready_to_heat_qty, ht_not_received_qty, sent_to_store_qty, ready_to_site_qty
+        FROM monthly_production_reconciliation
+      `),
     ]);
 
     // Index invoice line quantities per document
@@ -140,6 +147,12 @@ export async function GET(req: Request) {
     outRes.rows.forEach((r) => addM(r.entry_date));
     expRes.rows.forEach((r) => addM(r.expense_month));
     capexRes.rows.forEach((r) => addM(r.invoice_date));
+
+    const prodRecByMonth = new Map<string, any>();
+    for (const pr of prodRecRes.rows) {
+      prodRecByMonth.set(pr.month_key, pr);
+      addM(pr.month_key + '-01');
+    }
 
     const sortedMonths = Array.from(monthSet).sort((a, b) => b.localeCompare(a));
 
@@ -465,8 +478,21 @@ export async function GET(req: Request) {
       const totalOpexGst = b.steelGst + b.cuttingGst + b.cncGst + b.htGst + b.supportGst;
       const totalOpexWithGst = totalOpexBase + totalOpexGst;
 
-      // Primary monthly output: prefer finished wedges (max of Heat-Treated Inward, Store Dispatched, or CNC Wedges Inward)
-      const primaryOutputPcs = Math.max(b.cncWedgesInward, b.htInwardPcs, b.finishedDispatchedPcs, b.cncWedgesBilled);
+      // Interlink with audited / live daily machine production (e.g. Oct 2026: 78,845 slitted, 65,600 store dispatched)
+      const pr = b.month !== 'ALL' ? prodRecByMonth.get(b.month) : null;
+      const inHouseSlittingPcs = pr ? num(pr.official_overall_slitting) : 0;
+      const inHouseTappingPcs = pr ? num(pr.official_tap1_ok) + num(pr.official_tap2_ok) + num(pr.official_tap3_ok) : 0;
+      const inHouseCncPcs = pr ? num(pr.official_cnc_ok) : 0;
+      const effectiveStoreDispatchedPcs = Math.max(b.finishedDispatchedPcs, pr ? num(pr.sent_to_store_qty) : 0);
+
+      // Primary monthly output: prefer finished wedges (max of Heat-Treated Inward, Store Dispatched, In-House Slitting, or CNC Wedges Inward)
+      const primaryOutputPcs = Math.max(
+        b.cncWedgesInward,
+        b.htInwardPcs,
+        effectiveStoreDispatchedPcs,
+        inHouseSlittingPcs,
+        b.cncWedgesBilled
+      );
 
       // Actual observed rates for Normalized True Unit Cost / Wedge (eliminates bulk-steel buying spikes!)
       const avgSteelRatePerKg = b.steelKg > 0 && b.steelBaseSpend > 0 ? b.steelBaseSpend / b.steelKg : 71.5;
@@ -524,7 +550,10 @@ export async function GET(req: Request) {
         htOutwardPcs: Math.round(b.htOutwardPcs),
         htInwardPcs: Math.round(b.htInwardPcs),
         htBaseSpend: Math.round(b.htBaseSpend),
-        finishedDispatchedPcs: Math.round(b.finishedDispatchedPcs),
+        finishedDispatchedPcs: Math.round(effectiveStoreDispatchedPcs),
+        inHouseSlittingPcs: Math.round(inHouseSlittingPcs),
+        inHouseTappingPcs: Math.round(inHouseTappingPcs),
+        inHouseCncPcs: Math.round(inHouseCncPcs),
         primaryOutputPcs: Math.round(primaryOutputPcs),
         totalOpexBase: Math.round(totalOpexBase),
         totalOpexGst: Math.round(totalOpexGst),

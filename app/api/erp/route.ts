@@ -14,7 +14,7 @@ export async function GET(req: Request) {
 
     // 1. Management Command Center / Dashboard
     if (resource === 'dashboard') {
-      const [prod, exp, inv, cap, users, docs, capexMachines] = await Promise.all([
+      const [prod, exp, inv, cap, users, docs, capexMachines, latestRec, steelSum] = await Promise.all([
         pool.query(`
           SELECT
             COALESCE(SUM(qty_out), 0) AS good,
@@ -24,8 +24,10 @@ export async function GET(req: Request) {
         `),
         pool.query(`
           SELECT COALESCE(SUM(amount), 0) AS amount
-          FROM monthly_expenses
-          WHERE expense_month >= date_trunc('month', current_date)
+          FROM monthly_expenses e
+          LEFT JOIN documents d ON d.id = e.document_id
+          WHERE COALESCE(d.is_duplicate, false) = false
+            AND e.expense_month = (SELECT MAX(expense_month) FROM monthly_expenses)
         `),
         pool.query(`SELECT COUNT(*) AS count FROM invoices WHERE status = 'PENDING_REVIEW'`),
         pool.query(`
@@ -53,18 +55,36 @@ export async function GET(req: Request) {
           FROM machines
           ORDER BY COALESCE(display_order, 100), machine_code
         `),
+        pool.query(`
+          SELECT * FROM monthly_production_reconciliation
+          ORDER BY month_key DESC LIMIT 1
+        `),
+        pool.query(`
+          SELECT COALESCE(SUM(qty_in_ton), 0)::numeric AS total_mt
+          FROM inward_registry WHERE flow_stage = 'RAW_MATERIAL_STEEL'
+        `),
       ]);
 
-      const good = Number(prod.rows[0].good);
-      const rejected = Number(prod.rows[0].rejected);
+      const lr = latestRec.rows[0] || null;
+      const good = lr ? Number(lr.official_overall_slitting || 0) : Number(prod.rows[0].good);
+      const rejected = lr
+        ? Number(lr.official_cnc_rej || 0) + Number(lr.official_tap1_rej || 0) + Number(lr.official_tap2_rej || 0) + Number(lr.official_tap3_rej || 0)
+        : Number(prod.rows[0].rejected);
       const total = good + rejected;
-      const yieldPct = total > 0 ? ((good / total) * 100).toFixed(1) + '%' : '—';
+      const yieldPct = total > 0 ? ((good / total) * 100).toFixed(2) + '%' : '—';
 
       return ok({
         metrics: {
+          latestProductionMonth: lr?.month_key || '2026-10',
           monthlyGood: good,
+          monthlyTapping: lr ? Number(lr.official_tap1_ok || 0) + Number(lr.official_tap2_ok || 0) + Number(lr.official_tap3_ok || 0) : 0,
+          monthlyCncInput: lr ? Number(lr.cnc_input_total || 0) : 0,
+          monthlySentToStore: lr ? Number(lr.sent_to_store_qty || 0) : 0,
+          monthlyReadyToSite: lr ? Number(lr.ready_to_site_qty || 0) : 0,
+          monthlyHtPending: lr ? Number(lr.ht_not_received_qty || 0) : 0,
           monthlyRejected: rejected,
           yieldPct,
+          totalSteelPurchasedMT: Number(Number(steelSum.rows[0]?.total_mt || 0).toFixed(3)),
           monthlyExpenses: Number(exp.rows[0].amount),
           totalCapex: Number(cap.rows[0].amount),
           capexBaseCost: Number(cap.rows[0].base_cost),
