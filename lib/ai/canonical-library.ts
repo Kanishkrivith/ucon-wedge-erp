@@ -266,7 +266,7 @@ export const MASTER_CATEGORY_GROUPS: CanonicalCategoryGroup[] = [
   {
     groupCode: 'J_HEAT_TREATMENT',
     groupName: 'J. HEAT TREATMENT',
-    defaultDestination: 'PURCHASE',
+    defaultDestination: 'PRODUCTION PROCESS COST',
     defaultCostingHead: 'HEAT TREATMENT',
     defaultAccounting: 'OPEX',
     categories: [
@@ -295,12 +295,13 @@ export const MASTER_CATEGORY_GROUPS: CanonicalCategoryGroup[] = [
     defaultCostingHead: 'CNC',
     defaultAccounting: 'OPEX',
     categories: [
+      'BANDSAW CUTTING',
+      'CNC MACHINING SERVICE',
+      'CNC TURNING SERVICE',
       'CHAMFERING SERVICE',
       'CHAMFERING TOOL',
       'CHAMFERING CUTTER',
       'CHAMFERING FIXTURE',
-      'CNC MACHINING SERVICE',
-      'CNC TURNING SERVICE',
       'CNC COMPONENT MACHINING',
       'THREADING SERVICE',
       'DRILLING SERVICE',
@@ -340,7 +341,7 @@ export const MASTER_CATEGORY_GROUPS: CanonicalCategoryGroup[] = [
   {
     groupCode: 'M_SPRING_ASSEMBLY',
     groupName: 'M. SPRING AND ASSEMBLY',
-    defaultDestination: 'FINISHED GOODS INVENTORY',
+    defaultDestination: 'CONSUMABLES',
     defaultCostingHead: 'SPRING',
     defaultAccounting: 'OPEX',
     categories: [
@@ -463,6 +464,7 @@ export const MASTER_CATEGORY_GROUPS: CanonicalCategoryGroup[] = [
     defaultCostingHead: 'OTHER EXPENSES',
     defaultAccounting: 'CAPEX',
     categories: [
+      'AIR COMPRESSOR',
       'INDUSTRIAL AIR COOLER',
       'DESERT AIR COOLER',
       'PORTABLE AIR COOLER',
@@ -664,12 +666,14 @@ export const ERP_DESTINATION_MODULES = [
 // Master Costing Heads (Section 16)
 export const MASTER_COSTING_HEADS = [
   'RAW MATERIAL',
+  'MACHINES & CAPEX',
   'CNC',
   'CNC TOOLS',
   'TAPPING',
   'TAPPING TOOLS',
   'SLITTING',
   'SLITTING TOOLS',
+  'CONSUMABLES',
   'WASHING',
   'HEAT TREATMENT',
   'SPRING',
@@ -741,62 +745,56 @@ export function matchCanonicalDocumentType(input?: string | null): CanonicalDocu
   return 'OTHER DOCUMENT';
 }
 
-// Canonical Header Field Definitions (Sections 1-5, all labels in CAPITAL LETTERS)
+// Canonical Header Field Definitions (Streamlined Core + Collapsible Optional Fields)
 export interface CanonicalHeaderFieldDef {
   fieldCode: string;
   displayLabel: string; // CAPITAL LETTERS
   section: 'DOCUMENT_IDENTIFICATION' | 'VENDOR' | 'CUSTOMER' | 'PURCHASE_ORDER' | 'TAX_FINANCIAL' | 'DELIVERY_CHALLAN';
   required?: boolean;
+  optional?: boolean; // Collapsed unless populated (never shows noisy red alerts)
 }
 
 export const CANONICAL_HEADER_FIELDS: CanonicalHeaderFieldDef[] = [
-  // Document Identification
+  // Core Document Identification (5)
   { fieldCode: 'DOCUMENT_TYPE', displayLabel: 'DOCUMENT TYPE', section: 'DOCUMENT_IDENTIFICATION', required: true },
-  { fieldCode: 'DOCUMENT_NUMBER', displayLabel: 'DOCUMENT NUMBER', section: 'DOCUMENT_IDENTIFICATION' },
-  { fieldCode: 'INVOICE_NUMBER', displayLabel: 'INVOICE NUMBER', section: 'DOCUMENT_IDENTIFICATION' },
+  { fieldCode: 'DOCUMENT_NUMBER', displayLabel: 'DOCUMENT NUMBER', section: 'DOCUMENT_IDENTIFICATION', required: true },
   { fieldCode: 'DOCUMENT_DATE', displayLabel: 'DOCUMENT DATE', section: 'DOCUMENT_IDENTIFICATION', required: true },
   { fieldCode: 'FINANCIAL_YEAR', displayLabel: 'FINANCIAL YEAR', section: 'DOCUMENT_IDENTIFICATION' },
-  { fieldCode: 'SOURCE_FILE_NAME', displayLabel: 'SOURCE FILE NAME', section: 'DOCUMENT_IDENTIFICATION' },
+  { fieldCode: 'PO_NUMBER', displayLabel: 'PO / WORK ORDER REF', section: 'PURCHASE_ORDER' },
 
-  // Vendor / Supplier
+  // Core Vendor / Supplier (6 — auto-pulled from Vendor Master)
   { fieldCode: 'VENDOR_NAME', displayLabel: 'VENDOR NAME', section: 'VENDOR', required: true },
-  { fieldCode: 'GSTIN', displayLabel: 'GSTIN', section: 'VENDOR', required: true },
-  { fieldCode: 'PAN', displayLabel: 'PAN', section: 'VENDOR' },
+  { fieldCode: 'GSTIN', displayLabel: 'VENDOR GSTIN', section: 'VENDOR', required: true },
+  { fieldCode: 'PAN', displayLabel: 'VENDOR PAN', section: 'VENDOR' },
   { fieldCode: 'VENDOR_ADDRESS', displayLabel: 'VENDOR ADDRESS', section: 'VENDOR' },
   { fieldCode: 'VENDOR_CITY', displayLabel: 'VENDOR CITY', section: 'VENDOR' },
   { fieldCode: 'VENDOR_STATE', displayLabel: 'VENDOR STATE', section: 'VENDOR' },
 
-  // Customer / Consignee
-  { fieldCode: 'CUSTOMER_NAME', displayLabel: 'CUSTOMER NAME', section: 'CUSTOMER' },
-  { fieldCode: 'CUSTOMER_GSTIN', displayLabel: 'CUSTOMER GSTIN', section: 'CUSTOMER' },
-  { fieldCode: 'BILL_TO_ADDRESS', displayLabel: 'BILL TO ADDRESS', section: 'CUSTOMER' },
-  { fieldCode: 'SHIP_TO_ADDRESS', displayLabel: 'SHIP TO ADDRESS', section: 'CUSTOMER' },
-  { fieldCode: 'PLACE_OF_SUPPLY', displayLabel: 'PLACE OF SUPPLY', section: 'CUSTOMER' },
-  { fieldCode: 'PLACE_OF_DELIVERY', displayLabel: 'PLACE OF DELIVERY', section: 'CUSTOMER' },
-
-  // Purchase / Order References & Logistics
-  { fieldCode: 'PO_NUMBER', displayLabel: 'PO NUMBER', section: 'PURCHASE_ORDER' },
-  { fieldCode: 'PO_DATE', displayLabel: 'PO DATE', section: 'PURCHASE_ORDER' },
-  { fieldCode: 'DC_NUMBER', displayLabel: 'DC NUMBER', section: 'DELIVERY_CHALLAN' },
-  { fieldCode: 'DC_DATE', displayLabel: 'DC DATE', section: 'DELIVERY_CHALLAN' },
+  // Core Logistics (1)
   { fieldCode: 'VEHICLE_NUMBER', displayLabel: 'VEHICLE NUMBER', section: 'DELIVERY_CHALLAN' },
-  { fieldCode: 'TRANSPORTER_NAME', displayLabel: 'TRANSPORTER NAME', section: 'DELIVERY_CHALLAN' },
-  { fieldCode: 'LR_NUMBER', displayLabel: 'LR NUMBER', section: 'DELIVERY_CHALLAN' },
-  { fieldCode: 'E_WAY_BILL_NUMBER', displayLabel: 'E-WAY BILL NUMBER', section: 'DELIVERY_CHALLAN' },
 
-  // Tax & Financial Fields
+  // Core Tax & Financials (6)
   { fieldCode: 'TAXABLE_VALUE', displayLabel: 'TAXABLE VALUE', section: 'TAX_FINANCIAL', required: true },
   { fieldCode: 'CGST_AMOUNT', displayLabel: 'CGST AMOUNT', section: 'TAX_FINANCIAL' },
   { fieldCode: 'SGST_AMOUNT', displayLabel: 'SGST AMOUNT', section: 'TAX_FINANCIAL' },
   { fieldCode: 'IGST_AMOUNT', displayLabel: 'IGST AMOUNT', section: 'TAX_FINANCIAL' },
   { fieldCode: 'TOTAL_TAX_AMOUNT', displayLabel: 'GST TOTAL', section: 'TAX_FINANCIAL' },
-  { fieldCode: 'DISCOUNT_AMOUNT', displayLabel: 'DISCOUNT AMOUNT', section: 'TAX_FINANCIAL' },
-  { fieldCode: 'FREIGHT_AMOUNT', displayLabel: 'FREIGHT AMOUNT', section: 'TAX_FINANCIAL' },
-  { fieldCode: 'PACKING_CHARGES', displayLabel: 'PACKING CHARGES', section: 'TAX_FINANCIAL' },
-  { fieldCode: 'ROUND_OFF_AMOUNT', displayLabel: 'ROUND OFF AMOUNT', section: 'TAX_FINANCIAL' },
   { fieldCode: 'TOTAL_INVOICE_AMOUNT', displayLabel: 'TOTAL INVOICE AMOUNT', section: 'TAX_FINANCIAL', required: true },
-  { fieldCode: 'AMOUNT_IN_WORDS', displayLabel: 'AMOUNT IN WORDS', section: 'TAX_FINANCIAL' },
-  { fieldCode: 'REVERSE_CHARGE_APPLICABLE', displayLabel: 'REVERSE CHARGE APPLICABLE', section: 'TAX_FINANCIAL' },
+
+  // Collapsible Optional Charges, Logistics & UCON Company Master (never shown as noisy red boxes)
+  { fieldCode: 'E_WAY_BILL_NUMBER', displayLabel: 'E-WAY BILL NUMBER', section: 'DELIVERY_CHALLAN', optional: true },
+  { fieldCode: 'TRANSPORTER_NAME', displayLabel: 'TRANSPORTER NAME', section: 'DELIVERY_CHALLAN', optional: true },
+  { fieldCode: 'LR_NUMBER', displayLabel: 'LR NUMBER', section: 'DELIVERY_CHALLAN', optional: true },
+  { fieldCode: 'PO_DATE', displayLabel: 'PO DATE', section: 'PURCHASE_ORDER', optional: true },
+  { fieldCode: 'DISCOUNT_AMOUNT', displayLabel: 'DISCOUNT AMOUNT', section: 'TAX_FINANCIAL', optional: true },
+  { fieldCode: 'FREIGHT_AMOUNT', displayLabel: 'FREIGHT AMOUNT', section: 'TAX_FINANCIAL', optional: true },
+  { fieldCode: 'PACKING_CHARGES', displayLabel: 'PACKING CHARGES', section: 'TAX_FINANCIAL', optional: true },
+  { fieldCode: 'ROUND_OFF_AMOUNT', displayLabel: 'ROUND OFF AMOUNT', section: 'TAX_FINANCIAL', optional: true },
+  { fieldCode: 'CUSTOMER_NAME', displayLabel: 'CUSTOMER NAME', section: 'CUSTOMER', optional: true },
+  { fieldCode: 'CUSTOMER_GSTIN', displayLabel: 'CUSTOMER GSTIN', section: 'CUSTOMER', optional: true },
+  { fieldCode: 'BILL_TO_ADDRESS', displayLabel: 'BILL TO ADDRESS', section: 'CUSTOMER', optional: true },
+  { fieldCode: 'SHIP_TO_ADDRESS', displayLabel: 'SHIP TO ADDRESS', section: 'CUSTOMER', optional: true },
+  { fieldCode: 'PLACE_OF_SUPPLY', displayLabel: 'PLACE OF SUPPLY', section: 'CUSTOMER', optional: true },
 ];
 
 /**
@@ -810,6 +808,35 @@ export function resolveCanonicalCategory(desc: string, currentCategory?: string)
   capexOrOpex: 'CAPEX' | 'OPEX';
 } {
   const text = `${desc} ${currentCategory || ''}`.toUpperCase();
+
+  // Process / Cutting / Machining / Heat Treatment keywords MUST run BEFORE raw material checks
+  if (/BAND\s*SAW|BANDSAW|CUTTING\s*AND\s*RETURN|ROD\s*CUTTING|END\s*BIT\s*RETURN/.test(text)) {
+    return {
+      groupName: 'K. CHAMFERING AND MACHINING SERVICES',
+      subCategory: 'BANDSAW CUTTING',
+      destinationModule: 'PRODUCTION PROCESS COST',
+      costingHead: 'CNC',
+      capexOrOpex: 'OPEX',
+    };
+  }
+  if (/CNC\s*MACHIN|CNC\s*TURNING|CHAMFER|JOB\s*WORK|SUB[\-\s]?CONTRACT/.test(text)) {
+    return {
+      groupName: 'K. CHAMFERING AND MACHINING SERVICES',
+      subCategory: 'CNC MACHINING SERVICE',
+      destinationModule: 'PRODUCTION PROCESS COST',
+      costingHead: 'CNC',
+      capexOrOpex: 'OPEX',
+    };
+  }
+  if (/HEAT\s*TREAT|CASE\s*HARD|CARBURIS|CARBONITRID|TEMPERING/.test(text)) {
+    return {
+      groupName: 'J. HEAT TREATMENT',
+      subCategory: 'HEAT TREATMENT SERVICE',
+      destinationModule: 'PRODUCTION PROCESS COST',
+      costingHead: 'HEAT TREATMENT',
+      capexOrOpex: 'OPEX',
+    };
+  }
 
   // Check exact/partial sub-category matches across groups
   for (const group of MASTER_CATEGORY_GROUPS) {

@@ -1,7 +1,13 @@
 'use client';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import Link from 'next/link';
+import {
+  MASTER_CATEGORY_GROUPS,
+  ERP_DESTINATION_MODULES,
+  MASTER_COSTING_HEADS,
+} from '@/lib/ai/canonical-library';
+import { inferVendorDefaultRouting } from '@/lib/ai/routing-engine';
 
 interface Vendor {
   id: string;
@@ -11,6 +17,8 @@ interface Vendor {
   gstin: string | null;
   pan: string | null;
   address: string | null;
+  city?: string | null;
+  state?: string | null;
   email: string | null;
   phone: string | null;
   contact_name: string | null;
@@ -18,6 +26,11 @@ interface Vendor {
   inward_stock_type: string | null;
   conversion_rule: string | null;
   scrap_applicable: boolean;
+  default_category_group?: string | null;
+  default_sub_category?: string | null;
+  default_destination_module?: string | null;
+  default_capex_or_opex?: string | null;
+  default_costing_head?: string | null;
   active: boolean;
   document_count?: number;
   total_spend?: number;
@@ -31,6 +44,8 @@ export default function VendorMasterPage() {
   // Search and Filters
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const [importStatus, setImportStatus] = useState('');
+  const csvInputRef = useRef<HTMLInputElement>(null);
 
   // Modal State for Register / Edit Vendor
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -47,10 +62,17 @@ export default function VendorMasterPage() {
     phone: '',
     email: '',
     address: '',
+    city: '',
+    state: '',
     materialSupplied: '',
     inwardStockType: 'RAW_STEEL_TONS',
     conversionRule: '',
     scrapApplicable: false,
+    defaultCategoryGroup: 'A. RAW MATERIAL',
+    defaultSubCategory: '20MNCR5 RAW MATERIAL',
+    defaultDestinationModule: 'RAW MATERIAL INVENTORY',
+    defaultCapexOrOpex: 'OPEX',
+    defaultCostingHead: 'RAW MATERIAL',
   });
 
   const fetchVendorsData = async () => {
@@ -74,6 +96,7 @@ export default function VendorMasterPage() {
 
   const openRegisterModal = (vendorToEdit?: Vendor) => {
     if (vendorToEdit) {
+      const inferred = inferVendorDefaultRouting(vendorToEdit.canonical_name, vendorToEdit.vendor_type || vendorToEdit.category);
       setEditingVendor(vendorToEdit);
       setFormData({
         name: vendorToEdit.canonical_name,
@@ -84,10 +107,17 @@ export default function VendorMasterPage() {
         phone: vendorToEdit.phone || '',
         email: vendorToEdit.email || '',
         address: vendorToEdit.address || '',
+        city: vendorToEdit.city || '',
+        state: vendorToEdit.state || '',
         materialSupplied: vendorToEdit.material_supplied || '',
         inwardStockType: vendorToEdit.inward_stock_type || 'RAW_STEEL_TONS',
         conversionRule: vendorToEdit.conversion_rule || '',
         scrapApplicable: !!vendorToEdit.scrap_applicable,
+        defaultCategoryGroup: vendorToEdit.default_category_group || inferred.categoryGroup,
+        defaultSubCategory: vendorToEdit.default_sub_category || inferred.subCategory,
+        defaultDestinationModule: vendorToEdit.default_destination_module || inferred.destinationModule,
+        defaultCapexOrOpex: vendorToEdit.default_capex_or_opex || inferred.capexOrOpex,
+        defaultCostingHead: vendorToEdit.default_costing_head || inferred.costingHead,
       });
     } else {
       setEditingVendor(null);
@@ -100,14 +130,135 @@ export default function VendorMasterPage() {
         phone: '',
         email: '',
         address: '',
+        city: '',
+        state: '',
         materialSupplied: '',
         inwardStockType: 'RAW_STEEL_TONS',
         conversionRule: '',
         scrapApplicable: false,
+        defaultCategoryGroup: 'A. RAW MATERIAL',
+        defaultSubCategory: '20MNCR5 RAW MATERIAL',
+        defaultDestinationModule: 'RAW MATERIAL INVENTORY',
+        defaultCapexOrOpex: 'OPEX',
+        defaultCostingHead: 'RAW MATERIAL',
       });
     }
     setFormMessage('');
     setIsModalOpen(true);
+  };
+
+  const handleDownloadVendorTemplate = (onlyMissing: boolean) => {
+    const targetList = onlyMissing
+      ? vendors.filter((v) => !v.gstin || !v.address)
+      : vendors;
+    const headers = [
+      'vendor_name',
+      'gstin',
+      'pan',
+      'address',
+      'city',
+      'state',
+      'vendor_type',
+      'default_category_group',
+      'default_sub_category',
+      'default_destination_module',
+      'default_capex_or_opex',
+      'default_costing_head',
+    ];
+    const esc = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const csvRows = [
+      headers.join(','),
+      ...targetList.map((v) => {
+        const inf = inferVendorDefaultRouting(v.canonical_name, v.vendor_type || v.category);
+        return [
+          v.canonical_name,
+          v.gstin || '',
+          v.pan || '',
+          v.address || '',
+          v.city || '',
+          v.state || '',
+          v.vendor_type || v.category || '',
+          v.default_category_group || inf.categoryGroup,
+          v.default_sub_category || inf.subCategory,
+          v.default_destination_module || inf.destinationModule,
+          v.default_capex_or_opex || inf.capexOrOpex,
+          v.default_costing_head || inf.costingHead,
+        ]
+          .map(esc)
+          .join(',');
+      }),
+    ];
+    const blob = new Blob([csvRows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = onlyMissing
+      ? 'UCON_Missing_Vendors_Input_Format.csv'
+      : 'UCON_All_Vendors_Routing_Master.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const parseCsvLine = (line: string): string[] => {
+    const out: string[] = [];
+    let cur = '';
+    let inQuotes = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === '"') {
+        if (inQuotes && line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch === ',' && !inQuotes) {
+        out.push(cur.trim());
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    out.push(cur.trim());
+    return out;
+  };
+
+  const handleImportVendorCsv = async (file: File | null) => {
+    if (!file) return;
+    setImportStatus('Importing vendor master & routing rules…');
+    try {
+      const text = await file.text();
+      const lines = text.split(/\r?\n/).filter((l) => l.trim().length > 0);
+      if (lines.length < 2) {
+        setImportStatus('Error: CSV file has no data rows.');
+        return;
+      }
+      const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase().replace(/\s+/g, '_'));
+      const rows = lines.slice(1).map((ln) => {
+        const vals = parseCsvLine(ln);
+        const obj: Record<string, string> = {};
+        headers.forEach((h, i) => {
+          obj[h] = vals[i] || '';
+        });
+        return obj;
+      });
+      const res = await fetch('/api/erp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ resource: 'vendor_bulk_import', rows }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setImportStatus(`Error: ${data.error || 'Import failed'}`);
+      } else {
+        setImportStatus(`✓ ${data.message}`);
+        await fetchVendorsData();
+      }
+    } catch (err: any) {
+      setImportStatus(`Error: ${err.message}`);
+    } finally {
+      if (csvInputRef.current) csvInputRef.current.value = '';
+    }
   };
 
   const handleFormSubmit = async (e: React.FormEvent) => {
@@ -128,10 +279,17 @@ export default function VendorMasterPage() {
         phone: formData.phone,
         email: formData.email,
         address: formData.address,
+        city: formData.city,
+        state: formData.state,
         materialSupplied: formData.materialSupplied,
         inwardStockType: formData.inwardStockType,
         conversionRule: formData.conversionRule,
         scrapApplicable: formData.scrapApplicable,
+        defaultCategoryGroup: formData.defaultCategoryGroup,
+        defaultSubCategory: formData.defaultSubCategory,
+        defaultDestinationModule: formData.defaultDestinationModule,
+        defaultCapexOrOpex: formData.defaultCapexOrOpex,
+        defaultCostingHead: formData.defaultCostingHead,
       };
 
       if (editingVendor) {
@@ -171,9 +329,19 @@ export default function VendorMasterPage() {
   }, [vendors]);
 
   // Filtered vendors
+  const missingInfoCount = useMemo(
+    () => vendors.filter((v) => !v.gstin || !v.address).length,
+    [vendors]
+  );
+
   const filteredVendors = useMemo(() => {
     return vendors.filter((v) => {
-      const matchCat = selectedCategory === 'ALL' || v.vendor_type === selectedCategory;
+      const matchCat =
+        selectedCategory === 'ALL'
+          ? true
+          : selectedCategory === '__MISSING__'
+          ? !v.gstin || !v.address
+          : v.vendor_type === selectedCategory;
       const q = search.toLowerCase();
       const matchSearch =
         !q ||
@@ -181,6 +349,7 @@ export default function VendorMasterPage() {
         (v.gstin && v.gstin.toLowerCase().includes(q)) ||
         (v.pan && v.pan.toLowerCase().includes(q)) ||
         (v.address && v.address.toLowerCase().includes(q)) ||
+        (v.default_category_group && v.default_category_group.toLowerCase().includes(q)) ||
         (v.material_supplied && v.material_supplied.toLowerCase().includes(q));
       return matchCat && matchSearch;
     });
@@ -203,7 +372,14 @@ export default function VendorMasterPage() {
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <input
+            ref={csvInputRef}
+            type="file"
+            accept=".csv,text/csv"
+            style={{ display: 'none' }}
+            onChange={(e) => handleImportVendorCsv(e.target.files?.[0] || null)}
+          />
           <button
             onClick={() => openRegisterModal()}
             style={{
@@ -211,8 +387,8 @@ export default function VendorMasterPage() {
               color: '#ffffff',
               border: 'none',
               borderRadius: 8,
-              padding: '9px 16px',
-              fontSize: 13,
+              padding: '9px 14px',
+              fontSize: 12.5,
               fontWeight: 700,
               cursor: 'pointer',
               display: 'flex',
@@ -220,7 +396,41 @@ export default function VendorMasterPage() {
               gap: 6,
             }}
           >
-            <span>+</span> Register New Vendor
+            <span>+</span> Register Vendor
+          </button>
+
+          <button
+            onClick={() => handleDownloadVendorTemplate(missingInfoCount > 0)}
+            style={{
+              background: '#0f766e',
+              color: '#ffffff',
+              border: 'none',
+              borderRadius: 8,
+              padding: '9px 14px',
+              fontSize: 12.5,
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+            title="Download standard CSV input sheet pre-filled with missing vendors & A-V routing rules"
+          >
+            📥 {missingInfoCount > 0 ? `Download Missing Format (${missingInfoCount})` : 'Export Routing CSV'}
+          </button>
+
+          <button
+            onClick={() => csvInputRef.current?.click()}
+            style={{
+              background: '#ffffff',
+              color: '#0f766e',
+              border: '1.5px solid #0f766e',
+              borderRadius: 8,
+              padding: '8px 14px',
+              fontSize: 12.5,
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+            title="Upload filled CSV to batch-update vendor GSTIN, Address & A-V routing rules"
+          >
+            📤 Import CSV
           </button>
 
           <Link
@@ -230,8 +440,8 @@ export default function VendorMasterPage() {
               color: '#ffffff',
               border: 'none',
               borderRadius: 8,
-              padding: '9px 16px',
-              fontSize: 13,
+              padding: '9px 14px',
+              fontSize: 12.5,
               fontWeight: 700,
               cursor: 'pointer',
               textDecoration: 'none',
@@ -240,7 +450,7 @@ export default function VendorMasterPage() {
               gap: 6,
             }}
           >
-            <span>⚖</span> Material &amp; CNC Stock Flow →
+            <span>⚖</span> Stock Flow →
           </Link>
 
           <button
@@ -250,16 +460,33 @@ export default function VendorMasterPage() {
               color: '#334155',
               border: '1px solid #cbd5e1',
               borderRadius: 8,
-              padding: '9px 14px',
-              fontSize: 13,
+              padding: '9px 12px',
+              fontSize: 12.5,
               fontWeight: 600,
               cursor: 'pointer',
             }}
           >
-            ↻ Refresh
+            ↻
           </button>
         </div>
       </div>
+
+      {importStatus && (
+        <div
+          style={{
+            marginBottom: 16,
+            padding: '10px 14px',
+            borderRadius: 8,
+            fontSize: 12.5,
+            fontWeight: 700,
+            background: importStatus.startsWith('Error') ? '#fef2f2' : '#f0fdf4',
+            color: importStatus.startsWith('Error') ? '#991b1b' : '#166534',
+            border: importStatus.startsWith('Error') ? '1px solid #fecaca' : '1px solid #bbf7d0',
+          }}
+        >
+          {importStatus}
+        </div>
+      )}
 
       {/* Metric Stat Cards - Explicit CSS Grid with No Overlapping */}
       <div
@@ -393,6 +620,23 @@ export default function VendorMasterPage() {
           >
             All Vendors ({vendors.length})
           </button>
+          {missingInfoCount > 0 && (
+            <button
+              onClick={() => setSelectedCategory('__MISSING__')}
+              style={{
+                padding: '5px 12px',
+                borderRadius: 20,
+                border: selectedCategory === '__MISSING__' ? '1px solid #dc2626' : '1px solid #fecaca',
+                background: selectedCategory === '__MISSING__' ? '#dc2626' : '#fef2f2',
+                color: selectedCategory === '__MISSING__' ? '#ffffff' : '#b91c1c',
+                fontSize: 11,
+                fontWeight: 800,
+                cursor: 'pointer',
+              }}
+            >
+              ⚠ Missing GSTIN / Address ({missingInfoCount})
+            </button>
+          )}
           {categories.map((cat) => (
             <button
               key={cat}
@@ -500,6 +744,11 @@ export default function VendorMasterPage() {
                       {v.conversion_rule || '1:1 Movement'}
                     </span>
                   </div>
+                  {(v.default_category_group || v.default_destination_module) && (
+                    <div style={{ marginTop: 8, padding: '6px 8px', background: '#f0fdfa', border: '1px solid #99f6e4', borderRadius: 6, fontSize: 10.5, color: '#0f766e', fontWeight: 700 }}>
+                      ⚡ Auto-Route: {v.default_category_group || 'Auto'} → {v.default_destination_module || 'PURCHASE'} [{v.default_capex_or_opex || 'OPEX'}]
+                    </div>
+                  )}
                 </div>
 
                 {/* Contact & Address Block */}
@@ -806,6 +1055,100 @@ export default function VendorMasterPage() {
                   onChange={(e) => setFormData({ ...formData, address: e.target.value })}
                   style={{ width: '100%', padding: '9px 12px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#f8fafc', color: '#0f172a', fontSize: 13 }}
                 />
+              </div>
+
+              {/* Automatic A-V Master Classification & ERP Routing Rule */}
+              <div style={{ padding: 12, background: '#f0fdfa', border: '1.5px solid #99f6e4', borderRadius: 8, display: 'grid', gap: 10 }}>
+                <div style={{ fontSize: 11, fontWeight: 850, color: '#0f766e', letterSpacing: '0.6px', textTransform: 'uppercase' }}>
+                  ⚡ Automatic Document Scan Routing Rule (Master Library A–V)
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <div>
+                    <label style={{ fontSize: 11, fontWeight: 700, color: '#334155', display: 'block', marginBottom: 3 }}>
+                      Default Category Group (A–V)
+                    </label>
+                    <select
+                      value={formData.defaultCategoryGroup}
+                      onChange={(e) => {
+                        const grp = MASTER_CATEGORY_GROUPS.find((g) => g.groupName === e.target.value);
+                        setFormData({
+                          ...formData,
+                          defaultCategoryGroup: e.target.value,
+                          defaultSubCategory: grp?.categories[0] || '',
+                          defaultDestinationModule: grp?.defaultDestination || 'PURCHASE',
+                          defaultCapexOrOpex: grp?.defaultAccounting || 'OPEX',
+                          defaultCostingHead: grp?.defaultCostingHead || 'OTHER EXPENSES',
+                        });
+                      }}
+                      style={{ width: '100%', padding: '7px 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#ffffff', fontSize: 12 }}
+                    >
+                      {MASTER_CATEGORY_GROUPS.map((g) => (
+                        <option key={g.groupCode} value={g.groupName}>{g.groupName}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label style={{ fontSize: 11, fontWeight: 700, color: '#334155', display: 'block', marginBottom: 3 }}>
+                      Default Sub-Category
+                    </label>
+                    <select
+                      value={formData.defaultSubCategory}
+                      onChange={(e) => setFormData({ ...formData, defaultSubCategory: e.target.value })}
+                      style={{ width: '100%', padding: '7px 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#ffffff', fontSize: 12 }}
+                    >
+                      {(MASTER_CATEGORY_GROUPS.find((g) => g.groupName === formData.defaultCategoryGroup)?.categories || []).map((sub) => (
+                        <option key={sub} value={sub}>{sub}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.7fr 1fr', gap: 10 }}>
+                  <div>
+                    <label style={{ fontSize: 11, fontWeight: 700, color: '#334155', display: 'block', marginBottom: 3 }}>
+                      Default ERP Destination
+                    </label>
+                    <select
+                      value={formData.defaultDestinationModule}
+                      onChange={(e) => setFormData({ ...formData, defaultDestinationModule: e.target.value })}
+                      style={{ width: '100%', padding: '7px 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#ffffff', fontSize: 12 }}
+                    >
+                      {ERP_DESTINATION_MODULES.map((m) => (
+                        <option key={m} value={m}>{m}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label style={{ fontSize: 11, fontWeight: 700, color: '#334155', display: 'block', marginBottom: 3 }}>
+                      CAPEX / OPEX
+                    </label>
+                    <select
+                      value={formData.defaultCapexOrOpex}
+                      onChange={(e) => setFormData({ ...formData, defaultCapexOrOpex: e.target.value })}
+                      style={{ width: '100%', padding: '7px 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#ffffff', fontSize: 12, fontWeight: 700 }}
+                    >
+                      <option value="OPEX">OPEX</option>
+                      <option value="CAPEX">CAPEX</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label style={{ fontSize: 11, fontWeight: 700, color: '#334155', display: 'block', marginBottom: 3 }}>
+                      Costing Head
+                    </label>
+                    <select
+                      value={formData.defaultCostingHead}
+                      onChange={(e) => setFormData({ ...formData, defaultCostingHead: e.target.value })}
+                      style={{ width: '100%', padding: '7px 10px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#ffffff', fontSize: 12 }}
+                    >
+                      {MASTER_COSTING_HEADS.map((h) => (
+                        <option key={h} value={h}>{h}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
               </div>
 
               {/* Scrap Applicable Toggle */}

@@ -205,6 +205,8 @@ export async function GET(req: Request) {
             v.gstin,
             v.pan,
             v.address,
+            v.city,
+            v.state,
             v.email,
             v.phone,
             v.contact_name,
@@ -212,6 +214,11 @@ export async function GET(req: Request) {
             v.inward_stock_type,
             v.conversion_rule,
             v.scrap_applicable,
+            v.default_category_group,
+            v.default_sub_category,
+            v.default_destination_module,
+            v.default_capex_or_opex,
+            v.default_costing_head,
             v.active,
             v.created_at,
             COUNT(DISTINCT d.id) AS document_count,
@@ -528,23 +535,30 @@ export async function POST(req: Request) {
             canonical_name = COALESCE($1, canonical_name),
             category = COALESCE($2, category),
             vendor_type = COALESCE($2, vendor_type),
-            gstin = COALESCE($3, gstin),
-            pan = COALESCE($4, pan),
-            address = COALESCE($5, address),
+            gstin = COALESCE(NULLIF($3, ''), gstin),
+            pan = COALESCE(NULLIF($4, ''), pan),
+            address = COALESCE(NULLIF($5, ''), address),
             email = COALESCE($6, email),
             phone = COALESCE($7, phone),
             contact_name = COALESCE($8, contact_name),
             material_supplied = COALESCE($9, material_supplied),
             inward_stock_type = COALESCE($10, inward_stock_type),
             conversion_rule = COALESCE($11, conversion_rule),
-            scrap_applicable = COALESCE($12, scrap_applicable)
-           WHERE id = $13`,
+            scrap_applicable = COALESCE($12, scrap_applicable),
+            city = COALESCE(NULLIF($13, ''), city),
+            state = COALESCE(NULLIF($14, ''), state),
+            default_category_group = COALESCE(NULLIF($15, ''), default_category_group),
+            default_sub_category = COALESCE(NULLIF($16, ''), default_sub_category),
+            default_destination_module = COALESCE(NULLIF($17, ''), default_destination_module),
+            default_capex_or_opex = COALESCE(NULLIF($18, ''), default_capex_or_opex),
+            default_costing_head = COALESCE(NULLIF($19, ''), default_costing_head)
+           WHERE id = $20`,
           [
             body.name,
             body.category || body.vendorType,
-            body.gstin,
+            body.gstin || null,
             body.pan || (body.gstin && body.gstin.length === 15 ? body.gstin.substring(2, 12) : null),
-            body.address,
+            body.address || null,
             body.email,
             body.phone,
             body.contactName,
@@ -552,6 +566,13 @@ export async function POST(req: Request) {
             body.inwardStockType,
             body.conversionRule,
             body.scrapApplicable,
+            body.city || null,
+            body.state || null,
+            body.defaultCategoryGroup || null,
+            body.defaultSubCategory || null,
+            body.defaultDestinationModule || null,
+            body.defaultCapexOrOpex || null,
+            body.defaultCostingHead || null,
             body.id,
           ]
         );
@@ -560,9 +581,11 @@ export async function POST(req: Request) {
         const q = await pool.query(
           `INSERT INTO vendors (
             canonical_name, category, vendor_type, country, gstin, pan,
-            contact_name, phone, email, address, material_supplied,
-            inward_stock_type, conversion_rule, scrap_applicable, active
-          ) VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, true)
+            contact_name, phone, email, address, city, state, material_supplied,
+            inward_stock_type, conversion_rule, scrap_applicable,
+            default_category_group, default_sub_category, default_destination_module,
+            default_capex_or_opex, default_costing_head, active
+          ) VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, true)
           RETURNING id`,
           [
             body.name,
@@ -574,14 +597,77 @@ export async function POST(req: Request) {
             body.phone || null,
             body.email || null,
             body.address || null,
+            body.city || null,
+            body.state || null,
             body.materialSupplied || null,
             body.inwardStockType || null,
             body.conversionRule || null,
             body.scrapApplicable || false,
+            body.defaultCategoryGroup || null,
+            body.defaultSubCategory || null,
+            body.defaultDestinationModule || null,
+            body.defaultCapexOrOpex || 'OPEX',
+            body.defaultCostingHead || null,
           ]
         );
         return ok({ ok: true, id: q.rows[0].id, action: 'INSERT' });
       }
+    }
+
+    // 4b. Bulk Import / Update Missing Vendor Master & Routing Rules from CSV/Excel sheet
+    if (r === 'vendor_bulk_import') {
+      const items = Array.isArray(body.rows) ? body.rows : [];
+      if (items.length === 0) return ok({ error: 'No vendor rows provided' }, { status: 400 });
+      let updated = 0;
+      let created = 0;
+      for (const item of items) {
+        const name = String(item.vendor_name || item.canonical_name || item.name || '').trim();
+        if (!name) continue;
+        const gstin = String(item.gstin || '').trim().toUpperCase() || null;
+        const pan = String(item.pan || '').trim().toUpperCase() || (gstin && gstin.length === 15 ? gstin.slice(2, 12) : null);
+        const address = String(item.address || '').trim() || null;
+        const city = String(item.city || '').trim() || null;
+        const state = String(item.state || '').trim() || null;
+        const vendorType = String(item.vendor_type || item.category || '').trim() || null;
+        const defGroup = String(item.default_category_group || '').trim() || null;
+        const defSub = String(item.default_sub_category || '').trim() || null;
+        const defDest = String(item.default_destination_module || '').trim() || null;
+        const defCapex = String(item.default_capex_or_opex || '').trim().toUpperCase() || null;
+        const defHead = String(item.default_costing_head || '').trim() || null;
+
+        const existing = await pool.query('SELECT id FROM vendors WHERE UPPER(canonical_name) = UPPER($1) LIMIT 1', [name]);
+        if (existing.rows[0]) {
+          await pool.query(
+            `UPDATE vendors SET
+               gstin = COALESCE($1, gstin),
+               pan = COALESCE($2, pan),
+               address = COALESCE($3, address),
+               city = COALESCE($4, city),
+               state = COALESCE($5, state),
+               vendor_type = COALESCE($6, vendor_type),
+               category = COALESCE($6, category),
+               default_category_group = COALESCE($7, default_category_group),
+               default_sub_category = COALESCE($8, default_sub_category),
+               default_destination_module = COALESCE($9, default_destination_module),
+               default_capex_or_opex = COALESCE($10, default_capex_or_opex),
+               default_costing_head = COALESCE($11, default_costing_head)
+             WHERE id = $12`,
+            [gstin, pan, address, city, state, vendorType, defGroup, defSub, defDest, defCapex, defHead, existing.rows[0].id]
+          );
+          updated += 1;
+        } else {
+          await pool.query(
+            `INSERT INTO vendors (
+              canonical_name, category, vendor_type, country, gstin, pan, address, city, state,
+              default_category_group, default_sub_category, default_destination_module,
+              default_capex_or_opex, default_costing_head, active
+            ) VALUES ($1, COALESCE($2, 'SUBCONTRACT'), COALESCE($2, 'SUBCONTRACT'), 'India', $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11, 'OPEX'), $12, true)`,
+            [name, vendorType, gstin, pan, address, city, state, defGroup, defSub, defDest, defCapex, defHead]
+          );
+          created += 1;
+        }
+      }
+      return ok({ ok: true, updated, created, message: `Imported vendor data: ${updated} updated, ${created} created.` });
     }
 
     // 5. Create Machine Register / CapEx Entry

@@ -8,6 +8,11 @@ import { getSessionUser } from '@/lib/auth';
 import { processDocumentOCR } from '@/lib/ai/document-ocr';
 import { processExcelDocument } from '@/lib/ai/excel-document-parser';
 import { resolveRegisteredVendor } from '@/lib/vendors/vendor-resolver';
+import {
+  buildAutoFilledHeaderMap,
+  classifyLineWith3LayerEngine,
+  isDeliveryChallanDoc,
+} from '@/lib/ai/routing-engine';
 
 const json = NextResponse.json;
 
@@ -143,7 +148,20 @@ export async function GET(req: Request) {
     if (id) {
       const [doc, fields, lines, pages] = await Promise.all([
         pool.query(
-          `SELECT d.*, v.canonical_name AS vendor_name
+          `SELECT d.*,
+                  v.canonical_name AS vendor_name,
+                  v.vendor_type AS vendor_type,
+                  v.category AS vendor_category,
+                  v.gstin AS vendor_gstin,
+                  v.pan AS vendor_pan,
+                  v.address AS vendor_address,
+                  v.city AS vendor_city,
+                  v.state AS vendor_state,
+                  v.default_category_group AS vendor_default_category_group,
+                  v.default_sub_category AS vendor_default_sub_category,
+                  v.default_destination_module AS vendor_default_destination_module,
+                  v.default_capex_or_opex AS vendor_default_capex_or_opex,
+                  v.default_costing_head AS vendor_default_costing_head
            FROM documents d
            LEFT JOIN vendors v ON v.id = d.vendor_id
            WHERE d.id = $1`,
@@ -156,8 +174,38 @@ export async function GET(req: Request) {
 
       if (!doc.rows[0]) return json({ error: 'Document not found' }, { status: 404 });
 
+      const docRow = doc.rows[0];
+      const vendorProfile = docRow.vendor_name
+        ? {
+            canonical_name: docRow.vendor_name,
+            vendor_type: docRow.vendor_type,
+            category: docRow.vendor_category,
+            gstin: docRow.vendor_gstin,
+            pan: docRow.vendor_pan,
+            address: docRow.vendor_address,
+            city: docRow.vendor_city,
+            state: docRow.vendor_state,
+            default_category_group: docRow.vendor_default_category_group,
+            default_sub_category: docRow.vendor_default_sub_category,
+            default_destination_module: docRow.vendor_default_destination_module,
+            default_capex_or_opex: docRow.vendor_default_capex_or_opex,
+            default_costing_head: docRow.vendor_default_costing_head,
+          }
+        : null;
+
+      const combinedOcrText = (pages.rows || []).map((p: any) => p.ocr_text || '').join('\n');
+      const autoFilledHeaders = buildAutoFilledHeaderMap({
+        document: docRow,
+        vendor: vendorProfile,
+        existingFields: fields.rows,
+        ocrText: combinedOcrText,
+        lines: lines.rows,
+      });
+
       return json({
-        document: doc.rows[0],
+        document: docRow,
+        vendorProfile,
+        autoFilledHeaders,
         fields: fields.rows,
         lines: lines.rows,
         pages: pages.rows,
@@ -317,27 +365,164 @@ export async function POST(req: Request) {
 
       const ocrResult = raceResult as any;
 
-      // Save OCR extractions
+      // 1. Resolve vendor FIRST so 3-Layer A–V Routing & Header Auto-Fill use the Vendor Master!
+      const vendorField = ocrResult.fields.find((f: any) =>
+        ['vendor', 'vendor_name', 'VENDOR_NAME'].includes(f.fieldName)
+      )?.normalizedValue;
+      const dateField = ocrResult.fields.find((f: any) =>
+        ['document_date', 'DOCUMENT_DATE', 'date'].includes(f.fieldName)
+      )?.normalizedValue;
+      const numberField = ocrResult.fields.find((f: any) =>
+        ['document_number', 'DOCUMENT_NUMBER', 'invoice_number', 'INVOICE_NUMBER'].includes(f.fieldName)
+      )?.normalizedValue;
+
+      const safeDate = sanitizeDateForPg(dateField);
+      const safeNumber = sanitizeTextForPg(numberField);
+      const safeVendor = sanitizeTextForPg(vendorField);
+
+      let vendorId = null;
+      const gstinVal = ocrResult.fields.find((f: any) =>
+        ['gstin', 'GSTIN', 'vendor_gstin', 'VENDOR_GSTIN'].includes(f.fieldName)
+      )?.normalizedValue;
+      const panVal = ocrResult.fields.find((f: any) =>
+        ['pan', 'PAN'].includes(f.fieldName)
+      )?.normalizedValue;
+
+      let regV = await resolveRegisteredVendor(safeVendor, gstinVal, panVal);
+      if (regV) {
+        vendorId = regV.id;
+      } else if (safeVendor) {
+        let vRes = await pool.query('SELECT * FROM vendors WHERE canonical_name ILIKE $1 LIMIT 1', [`%${safeVendor}%`]);
+        if (!vRes.rows[0]) {
+          const firstWord = safeVendor.split(' ')[0];
+          if (firstWord && firstWord.length > 2) {
+            vRes = await pool.query('SELECT * FROM vendors WHERE canonical_name ILIKE $1 LIMIT 1', [`%${firstWord}%`]);
+          }
+        }
+        if (vRes.rows[0]) {
+          vendorId = vRes.rows[0].id;
+          regV = vRes.rows[0];
+        } else {
+          const newV = await pool.query(
+            `INSERT INTO vendors (canonical_name, category) VALUES ($1, 'SUBCONTRACT') RETURNING *`,
+            [safeVendor]
+          );
+          vendorId = newV.rows[0].id;
+          regV = newV.rows[0];
+        }
+      }
+
+      const mappedDocType = mapToDocumentTypeEnum(ocrResult.documentType);
+      const combinedOcrText = (ocrResult.pages || []).map((p: any) => p.text || '').join('\n');
+
+      // 2. Apply 3-Layer A–V Master Classification & Tax Gate to every line item
+      const routedLines = (ocrResult.lines || []).map((line: any) => {
+        const routed = classifyLineWith3LayerEngine({
+          description: line.description,
+          currentCategory: line.categoryCode,
+          currentSubCategory: line.subCategory,
+          documentType: mappedDocType,
+          documentNumber: safeNumber,
+          filename: cleanOriginalName,
+          classificationCode: ocrResult.classificationCode,
+          vendor: regV,
+          unitRate: line.unitRate,
+          totalAmount: line.totalAmount,
+        });
+        const taxableAmt = Number(line.taxableAmount ?? (Number(line.quantity || 1) * Number(line.unitRate || 0))) || 0;
+        const taxRate = routed.forceZeroTax ? 0 : (line.taxRate ?? 18);
+        const cgstAmount = routed.forceZeroTax ? 0 : (line.cgstAmount || 0);
+        const sgstAmount = routed.forceZeroTax ? 0 : (line.sgstAmount || 0);
+        const igstAmount = routed.forceZeroTax ? 0 : (line.igstAmount || 0);
+        const taxAmount = routed.forceZeroTax ? 0 : (line.taxAmount || 0);
+        const totalAmount = routed.forceZeroTax ? taxableAmt : (line.totalAmount ?? (taxableAmt + taxAmount));
+        return {
+          ...line,
+          taxableAmount: taxableAmt,
+          taxRate,
+          cgstAmount,
+          sgstAmount,
+          igstAmount,
+          taxAmount,
+          totalAmount,
+          categoryCode: routed.categoryCode,
+          subCategory: routed.subCategory,
+          destinationModule: routed.destinationModule,
+          capexOrOpex: routed.capexOrOpex,
+          costingHead: routed.costingHead,
+          processStageCode: routed.costingHead,
+        };
+      });
+
+      // 3. Auto-fill missing header fields (FY, Vendor GSTIN/PAN/Address/City/State, UCON preset, GST Total, Vehicle No)
+      const autoHeaders = buildAutoFilledHeaderMap({
+        document: {
+          document_type: mappedDocType,
+          document_number: safeNumber,
+          document_date: safeDate,
+          original_filename: cleanOriginalName,
+          classification_code: routedLines[0]?.categoryCode || ocrResult.classificationCode,
+          vendor_name: regV?.canonical_name || safeVendor,
+        },
+        vendor: regV,
+        existingFields: ocrResult.fields.map((f: any) => ({
+          field_name: f.fieldName,
+          extracted_value: f.extractedValue,
+          normalized_value: f.normalizedValue,
+          confidence: f.confidence,
+          confidence_status: f.confidenceStatus,
+        })),
+        ocrText: combinedOcrText,
+        lines: routedLines.map((l: any) => ({
+          taxable_amount: l.taxableAmount,
+          cgst_amount: l.cgstAmount,
+          sgst_amount: l.sgstAmount,
+          igst_amount: l.igstAmount,
+          tax_amount: l.taxAmount,
+          total_amount: l.totalAmount,
+        })),
+      });
+
+      const savedFieldKeys = new Set<string>();
       for (const field of ocrResult.fields) {
+        const upKey = String(field.fieldName || '').toUpperCase();
+        const enriched = autoHeaders[upKey];
+        const finalVal = enriched?.value || field.normalizedValue || field.extractedValue;
+        const finalConf = enriched ? Math.max(Number(field.confidence || 0.8), enriched.confidence) : field.confidence;
+        savedFieldKeys.add(upKey);
         await pool.query(
           `INSERT INTO document_extractions (
-            document_id, page_no, field_name, extracted_value, normalized_value,
+            document_id, page_no, field_name, extracted_value, normalized_value, reviewed_value,
             confidence, confidence_status
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
           [
             docId,
             field.pageNo || 1,
-            field.fieldName,
-            field.extractedValue,
-            field.normalizedValue,
-            field.confidence,
-            field.confidenceStatus,
+            field.fieldName.toLowerCase(),
+            field.extractedValue || finalVal,
+            finalVal,
+            finalVal,
+            finalConf,
+            finalConf >= 0.85 ? 'HIGH' : finalConf >= 0.6 ? 'MEDIUM' : 'LOW',
           ]
         );
       }
 
-      // Save line items
-      for (const line of ocrResult.lines) {
+      // Insert any additional auto-derived header fields not emitted by raw OCR (e.g., financial_year, gstin, pan, vendor_address, vendor_city, vendor_state, total_tax_amount, vehicle_number)
+      for (const [upKey, info] of Object.entries(autoHeaders)) {
+        if (!savedFieldKeys.has(upKey) && info.value) {
+          await pool.query(
+            `INSERT INTO document_extractions (
+              document_id, page_no, field_name, extracted_value, normalized_value, reviewed_value,
+              confidence, confidence_status
+            ) VALUES ($1, 1, $2, $3, $3, $3, $4, 'HIGH')`,
+            [docId, upKey.toLowerCase(), info.value, info.confidence]
+          );
+        }
+      }
+
+      // 4. Save routed line items
+      for (const line of routedLines) {
         await pool.query(
           `INSERT INTO document_line_items (
             document_id, line_no, description, part_number, hsn_code,
@@ -389,50 +574,9 @@ export async function POST(req: Request) {
         }
       }
 
-      // Extract vendor, doc number, date for updating header
-      const vendorField = ocrResult.fields.find((f: any) =>
-        ['vendor', 'vendor_name', 'VENDOR_NAME'].includes(f.fieldName)
-      )?.normalizedValue;
-      const dateField = ocrResult.fields.find((f: any) =>
-        ['document_date', 'DOCUMENT_DATE', 'date'].includes(f.fieldName)
-      )?.normalizedValue;
-      const numberField = ocrResult.fields.find((f: any) =>
-        ['document_number', 'DOCUMENT_NUMBER', 'invoice_number', 'INVOICE_NUMBER'].includes(f.fieldName)
-      )?.normalizedValue;
-
-      const safeDate = sanitizeDateForPg(dateField);
-      const safeNumber = sanitizeTextForPg(numberField);
-      const safeVendor = sanitizeTextForPg(vendorField);
-
-      let vendorId = null;
-      const gstinVal = ocrResult.fields.find((f: any) =>
-        ['gstin', 'GSTIN', 'vendor_gstin', 'VENDOR_GSTIN'].includes(f.fieldName)
-      )?.normalizedValue;
-      const panVal = ocrResult.fields.find((f: any) =>
-        ['pan', 'PAN'].includes(f.fieldName)
-      )?.normalizedValue;
-
-      const regV = await resolveRegisteredVendor(safeVendor, gstinVal, panVal);
-      if (regV) {
-        vendorId = regV.id;
-      } else if (safeVendor) {
-        let vRes = await pool.query('SELECT id FROM vendors WHERE canonical_name ILIKE $1 LIMIT 1', [`%${safeVendor}%`]);
-        if (!vRes.rows[0]) {
-          const firstWord = safeVendor.split(' ')[0];
-          if (firstWord && firstWord.length > 2) {
-            vRes = await pool.query('SELECT id FROM vendors WHERE canonical_name ILIKE $1 LIMIT 1', [`%${firstWord}%`]);
-          }
-        }
-        if (vRes.rows[0]) {
-          vendorId = vRes.rows[0].id;
-        } else {
-          const newV = await pool.query(
-            `INSERT INTO vendors (canonical_name, category) VALUES ($1, 'SUBCONTRACT') RETURNING id`,
-            [safeVendor]
-          );
-          vendorId = newV.rows[0].id;
-        }
-      }
+      const primaryLine = routedLines[0];
+      const finalClassCode = primaryLine?.categoryCode || ocrResult.classificationCode;
+      const finalDestModule = primaryLine?.destinationModule || ocrResult.destinationModule;
 
       await pool.query(
         `UPDATE documents
@@ -449,14 +593,14 @@ export async function POST(req: Request) {
              rejection_reason = NULL
          WHERE id = $10`,
         [
-          ocrResult.classificationCode,
-          ocrResult.destinationModule,
+          finalClassCode,
+          finalDestModule,
           ocrResult.destinationRecordType,
           ocrResult.confidence,
           safeDate,
           safeNumber,
           vendorId,
-          mapToDocumentTypeEnum(ocrResult.documentType),
+          mappedDocType,
           ocrResult.pages?.length || 1,
           docId,
         ]
@@ -789,27 +933,163 @@ export async function PATCH(req: Request) {
       await pool.query('DELETE FROM document_extractions WHERE document_id = $1', [id]);
       await pool.query('DELETE FROM document_line_items WHERE document_id = $1', [id]);
 
-      // Save OCR extractions
+      // Resolve vendor FIRST so 3-Layer A–V Routing & Auto-Fill use Vendor Master
+      const vendorField = ocrResult.fields.find((f: any) =>
+        ['vendor', 'vendor_name', 'VENDOR_NAME'].includes(f.fieldName)
+      )?.normalizedValue;
+      const dateField = ocrResult.fields.find((f: any) =>
+        ['document_date', 'DOCUMENT_DATE', 'date'].includes(f.fieldName)
+      )?.normalizedValue;
+      const numberField = ocrResult.fields.find((f: any) =>
+        ['document_number', 'DOCUMENT_NUMBER', 'invoice_number', 'INVOICE_NUMBER'].includes(f.fieldName)
+      )?.normalizedValue;
+
+      const safeDate = sanitizeDateForPg(dateField);
+      const safeNumber = sanitizeTextForPg(numberField);
+      const safeVendor = sanitizeTextForPg(vendorField);
+
+      let vendorId = doc.vendor_id || null;
+      const gstinVal = ocrResult.fields.find((f: any) =>
+        ['gstin', 'GSTIN', 'vendor_gstin', 'VENDOR_GSTIN'].includes(f.fieldName)
+      )?.normalizedValue;
+      const panVal = ocrResult.fields.find((f: any) =>
+        ['pan', 'PAN'].includes(f.fieldName)
+      )?.normalizedValue;
+
+      let regV = await resolveRegisteredVendor(safeVendor, gstinVal, panVal);
+      if (regV) {
+        vendorId = regV.id;
+      } else if (safeVendor) {
+        let vRes = await pool.query('SELECT * FROM vendors WHERE canonical_name ILIKE $1 LIMIT 1', [`%${safeVendor}%`]);
+        if (!vRes.rows[0]) {
+          const firstWord = safeVendor.split(' ')[0];
+          if (firstWord && firstWord.length > 2) {
+            vRes = await pool.query('SELECT * FROM vendors WHERE canonical_name ILIKE $1 LIMIT 1', [`%${firstWord}%`]);
+          }
+        }
+        if (vRes.rows[0]) {
+          vendorId = vRes.rows[0].id;
+          regV = vRes.rows[0];
+        } else {
+          const newV = await pool.query(
+            `INSERT INTO vendors (canonical_name, category) VALUES ($1, 'SUBCONTRACT') RETURNING *`,
+            [safeVendor]
+          );
+          vendorId = newV.rows[0].id;
+          regV = newV.rows[0];
+        }
+      } else if (vendorId) {
+        const curV = await pool.query('SELECT * FROM vendors WHERE id = $1 LIMIT 1', [vendorId]);
+        regV = curV.rows[0] || null;
+      }
+
+      const mappedDocType = mapToDocumentTypeEnum(ocrResult.documentType);
+      const combinedOcrText = (ocrResult.pages || []).map((p: any) => p.text || '').join('\n');
+
+      const routedLines = (ocrResult.lines || []).map((line: any) => {
+        const routed = classifyLineWith3LayerEngine({
+          description: line.description,
+          currentCategory: line.categoryCode,
+          currentSubCategory: line.subCategory,
+          documentType: mappedDocType,
+          documentNumber: safeNumber,
+          filename: doc.original_filename,
+          classificationCode: ocrResult.classificationCode,
+          vendor: regV,
+          unitRate: line.unitRate,
+          totalAmount: line.totalAmount,
+        });
+        const taxableAmt = Number(line.taxableAmount ?? (Number(line.quantity || 1) * Number(line.unitRate || 0))) || 0;
+        const taxRate = routed.forceZeroTax ? 0 : (line.taxRate ?? 18);
+        const cgstAmount = routed.forceZeroTax ? 0 : (line.cgstAmount || 0);
+        const sgstAmount = routed.forceZeroTax ? 0 : (line.sgstAmount || 0);
+        const igstAmount = routed.forceZeroTax ? 0 : (line.igstAmount || 0);
+        const taxAmount = routed.forceZeroTax ? 0 : (line.taxAmount || 0);
+        const totalAmount = routed.forceZeroTax ? taxableAmt : (line.totalAmount ?? (taxableAmt + taxAmount));
+        return {
+          ...line,
+          taxableAmount: taxableAmt,
+          taxRate,
+          cgstAmount,
+          sgstAmount,
+          igstAmount,
+          taxAmount,
+          totalAmount,
+          categoryCode: routed.categoryCode,
+          subCategory: routed.subCategory,
+          destinationModule: routed.destinationModule,
+          capexOrOpex: routed.capexOrOpex,
+          costingHead: routed.costingHead,
+          processStageCode: routed.costingHead,
+        };
+      });
+
+      const autoHeaders = buildAutoFilledHeaderMap({
+        document: {
+          document_type: mappedDocType,
+          document_number: safeNumber,
+          document_date: safeDate,
+          original_filename: doc.original_filename,
+          classification_code: routedLines[0]?.categoryCode || ocrResult.classificationCode,
+          vendor_name: regV?.canonical_name || safeVendor,
+        },
+        vendor: regV,
+        existingFields: ocrResult.fields.map((f: any) => ({
+          field_name: f.fieldName,
+          extracted_value: f.extractedValue,
+          normalized_value: f.normalizedValue,
+          confidence: f.confidence,
+          confidence_status: f.confidenceStatus,
+        })),
+        ocrText: combinedOcrText,
+        lines: routedLines.map((l: any) => ({
+          taxable_amount: l.taxableAmount,
+          cgst_amount: l.cgstAmount,
+          sgst_amount: l.sgstAmount,
+          igst_amount: l.igstAmount,
+          tax_amount: l.taxAmount,
+          total_amount: l.totalAmount,
+        })),
+      });
+
+      const savedFieldKeys = new Set<string>();
       for (const field of ocrResult.fields) {
+        const upKey = String(field.fieldName || '').toUpperCase();
+        const enriched = autoHeaders[upKey];
+        const finalVal = enriched?.value || field.normalizedValue || field.extractedValue;
+        const finalConf = enriched ? Math.max(Number(field.confidence || 0.8), enriched.confidence) : field.confidence;
+        savedFieldKeys.add(upKey);
         await pool.query(
           `INSERT INTO document_extractions (
-            document_id, page_no, field_name, extracted_value, normalized_value,
+            document_id, page_no, field_name, extracted_value, normalized_value, reviewed_value,
             confidence, confidence_status
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
           [
             id,
             field.pageNo || 1,
-            field.fieldName,
-            field.extractedValue,
-            field.normalizedValue,
-            field.confidence,
-            field.confidence >= 0.85 ? 'HIGH' : field.confidence >= 0.6 ? 'MEDIUM' : 'LOW',
+            field.fieldName.toLowerCase(),
+            field.extractedValue || finalVal,
+            finalVal,
+            finalVal,
+            finalConf,
+            finalConf >= 0.85 ? 'HIGH' : finalConf >= 0.6 ? 'MEDIUM' : 'LOW',
           ]
         );
       }
 
-      // Save line items
-      for (const line of ocrResult.lines) {
+      for (const [upKey, info] of Object.entries(autoHeaders)) {
+        if (!savedFieldKeys.has(upKey) && info.value) {
+          await pool.query(
+            `INSERT INTO document_extractions (
+              document_id, page_no, field_name, extracted_value, normalized_value, reviewed_value,
+              confidence, confidence_status
+            ) VALUES ($1, 1, $2, $3, $3, $3, $4, 'HIGH')`,
+            [id, upKey.toLowerCase(), info.value, info.confidence]
+          );
+        }
+      }
+
+      for (const line of routedLines) {
         await pool.query(
           `INSERT INTO document_line_items (
             document_id, line_no, description, part_number, hsn_code,
@@ -860,50 +1140,9 @@ export async function PATCH(req: Request) {
         }
       }
 
-      // Resolve vendor, doc number, date
-      const vendorField = ocrResult.fields.find((f: any) =>
-        ['vendor', 'vendor_name', 'VENDOR_NAME'].includes(f.fieldName)
-      )?.normalizedValue;
-      const dateField = ocrResult.fields.find((f: any) =>
-        ['document_date', 'DOCUMENT_DATE', 'date'].includes(f.fieldName)
-      )?.normalizedValue;
-      const numberField = ocrResult.fields.find((f: any) =>
-        ['document_number', 'DOCUMENT_NUMBER', 'invoice_number', 'INVOICE_NUMBER'].includes(f.fieldName)
-      )?.normalizedValue;
-
-      const safeDate = sanitizeDateForPg(dateField);
-      const safeNumber = sanitizeTextForPg(numberField);
-      const safeVendor = sanitizeTextForPg(vendorField);
-
-      let vendorId = null;
-      const gstinVal = ocrResult.fields.find((f: any) =>
-        ['gstin', 'GSTIN', 'vendor_gstin', 'VENDOR_GSTIN'].includes(f.fieldName)
-      )?.normalizedValue;
-      const panVal = ocrResult.fields.find((f: any) =>
-        ['pan', 'PAN'].includes(f.fieldName)
-      )?.normalizedValue;
-
-      const regV = await resolveRegisteredVendor(safeVendor, gstinVal, panVal);
-      if (regV) {
-        vendorId = regV.id;
-      } else if (safeVendor) {
-        let vRes = await pool.query('SELECT id FROM vendors WHERE canonical_name ILIKE $1 LIMIT 1', [`%${safeVendor}%`]);
-        if (!vRes.rows[0]) {
-          const firstWord = safeVendor.split(' ')[0];
-          if (firstWord && firstWord.length > 2) {
-            vRes = await pool.query('SELECT id FROM vendors WHERE canonical_name ILIKE $1 LIMIT 1', [`%${firstWord}%`]);
-          }
-        }
-        if (vRes.rows[0]) {
-          vendorId = vRes.rows[0].id;
-        } else {
-          const newV = await pool.query(
-            `INSERT INTO vendors (canonical_name, category) VALUES ($1, 'SUBCONTRACT') RETURNING id`,
-            [safeVendor]
-          );
-          vendorId = newV.rows[0].id;
-        }
-      }
+      const primaryLine = routedLines[0];
+      const finalClassCode = primaryLine?.categoryCode || ocrResult.classificationCode;
+      const finalDestModule = primaryLine?.destinationModule || ocrResult.destinationModule;
 
       await pool.query(
         `UPDATE documents
@@ -920,14 +1159,14 @@ export async function PATCH(req: Request) {
              rejection_reason = NULL
          WHERE id = $10`,
         [
-          ocrResult.classificationCode,
-          ocrResult.destinationModule,
+          finalClassCode,
+          finalDestModule,
           ocrResult.destinationRecordType,
           ocrResult.confidence,
           safeDate,
           safeNumber,
           vendorId,
-          mapToDocumentTypeEnum(ocrResult.documentType),
+          mappedDocType,
           ocrResult.pages?.length || 1,
           id,
         ]

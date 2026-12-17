@@ -8,6 +8,8 @@ export interface ResolvedVendor {
   gstin: string | null;
   pan: string | null;
   address: string | null;
+  city: string | null;
+  state: string | null;
   email: string | null;
   phone: string | null;
   contact_name: string | null;
@@ -15,7 +17,16 @@ export interface ResolvedVendor {
   inward_stock_type: string | null;
   conversion_rule: string | null;
   scrap_applicable: boolean;
+  default_category_group: string | null;
+  default_sub_category: string | null;
+  default_destination_module: string | null;
+  default_capex_or_opex: string | null;
+  default_costing_head: string | null;
 }
+
+const VENDOR_SELECT = `id, canonical_name, vendor_type, category, gstin, pan, address, city, state, email, phone, contact_name,
+  material_supplied, inward_stock_type, conversion_rule, scrap_applicable,
+  default_category_group, default_sub_category, default_destination_module, default_capex_or_opex, default_costing_head`;
 
 /**
  * Resolves an extracted document's vendor information against the registered master vendor database.
@@ -39,8 +50,7 @@ export async function resolveRegisteredVendor(
     // 1. Match by GSTIN (15 chars)
     if (gstin && gstin.length === 15) {
       const res = await pool.query(
-        `SELECT id, canonical_name, vendor_type, category, gstin, pan, address, email, phone, contact_name,
-                material_supplied, inward_stock_type, conversion_rule, scrap_applicable
+        `SELECT ${VENDOR_SELECT}
          FROM vendors
          WHERE UPPER(gstin) = $1 AND active = true
          LIMIT 1`,
@@ -52,8 +62,7 @@ export async function resolveRegisteredVendor(
     // 2. Match by PAN (10 chars)
     if (pan && pan.length === 10) {
       const res = await pool.query(
-        `SELECT id, canonical_name, vendor_type, category, gstin, pan, address, email, phone, contact_name,
-                material_supplied, inward_stock_type, conversion_rule, scrap_applicable
+        `SELECT ${VENDOR_SELECT}
          FROM vendors
          WHERE (UPPER(pan) = $1 OR SUBSTRING(UPPER(gstin) FROM 3 FOR 10) = $1) AND active = true
          LIMIT 1`,
@@ -72,16 +81,17 @@ export async function resolveRegisteredVendor(
 
       const firstSignificantWord = cleanName.split(/\s+/).find((w) => w.length >= 3) || cleanName;
 
-      // Exact or ILIKE on canonical_name
+      // Exact or ILIKE on canonical_name (prefer records that have GSTIN populated!)
       let res = await pool.query(
-        `SELECT id, canonical_name, vendor_type, category, gstin, pan, address, email, phone, contact_name,
-                material_supplied, inward_stock_type, conversion_rule, scrap_applicable
+        `SELECT ${VENDOR_SELECT}
          FROM vendors
          WHERE active = true AND (
            UPPER(canonical_name) = UPPER($1)
            OR canonical_name ILIKE $2
            OR canonical_name ILIKE $3
          )
+         ORDER BY (CASE WHEN UPPER(canonical_name) = UPPER($1) THEN 0 ELSE 1 END),
+                  (CASE WHEN gstin IS NOT NULL AND gstin <> '' THEN 0 ELSE 1 END)
          LIMIT 1`,
         [name, `%${cleanName}%`, `%${firstSignificantWord}%`]
       );
@@ -89,8 +99,9 @@ export async function resolveRegisteredVendor(
 
       // Check vendor_aliases table
       res = await pool.query(
-        `SELECT v.id, v.canonical_name, v.vendor_type, v.category, v.gstin, v.pan, v.address, v.email, v.phone, v.contact_name,
-                v.material_supplied, v.inward_stock_type, v.conversion_rule, v.scrap_applicable
+        `SELECT v.id, v.canonical_name, v.vendor_type, v.category, v.gstin, v.pan, v.address, v.city, v.state, v.email, v.phone, v.contact_name,
+                v.material_supplied, v.inward_stock_type, v.conversion_rule, v.scrap_applicable,
+                v.default_category_group, v.default_sub_category, v.default_destination_module, v.default_capex_or_opex, v.default_costing_head
          FROM vendor_aliases va
          JOIN vendors v ON v.id = va.vendor_id
          WHERE v.active = true AND (

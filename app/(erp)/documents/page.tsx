@@ -10,6 +10,11 @@ import {
   CANONICAL_DOCUMENT_TYPES,
   matchCanonicalDocumentType,
 } from '@/lib/ai/canonical-library';
+import {
+  classifyLineWith3LayerEngine,
+  computeIndianFY,
+  isDeliveryChallanDoc,
+} from '@/lib/ai/routing-engine';
 
 interface EditableLineItem {
   id: string;
@@ -45,6 +50,8 @@ interface EditableHeaderField {
   displayLabel: string;
   section: string;
   required: boolean;
+  optional?: boolean;
+  autoSource?: 'OCR' | 'AUTO_VENDOR' | 'AUTO_CALC' | 'AUTO_UCON';
   value: string;
   reviewedValue: string;
   confidence: number;
@@ -72,6 +79,7 @@ export default function DocumentsPage() {
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [copiedOcr, setCopiedOcr] = useState(false);
   const [activeHeaderTab, setActiveHeaderTab] = useState<'ALL' | 'VENDOR' | 'DOCUMENT' | 'FINANCIAL'>('ALL');
+  const [showOptionalFields, setShowOptionalFields] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState('');
   const [q, setQ] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -192,54 +200,76 @@ export default function DocumentsPage() {
       const data = await res.json();
       setDetail(data);
 
-      // Map extractions against Master Canonical Library
+      // Map extractions against Streamlined Canonical Library + Server Auto-Fill (FY, Vendor Master, UCON Master, GST Total)
       const fieldMap = new Map<string, any>();
       (data.fields || []).forEach((f: any) => {
         fieldMap.set(f.field_name?.toLowerCase(), f);
       });
+      const autoHeaders: Record<string, { value: string; source: 'OCR' | 'AUTO_VENDOR' | 'AUTO_CALC' | 'AUTO_UCON'; confidence: number }> =
+        data.autoFilledHeaders || {};
 
       const fields: EditableHeaderField[] = CANONICAL_HEADER_FIELDS.map((def: CanonicalHeaderFieldDef) => {
         const found = fieldMap.get(def.fieldCode.toLowerCase());
         const rawVal = found?.reviewed_value || found?.normalized_value || found?.extracted_value;
-        const hasVal = rawVal && rawVal !== 'NOT AVAILABLE' && rawVal !== 'null' && String(rawVal).trim() !== '';
-        let valStr = hasVal ? String(rawVal).trim() : '';
+        const hasDbVal = rawVal && !['NOT AVAILABLE', 'NEEDS REVIEW', 'NULL', 'N/A'].includes(String(rawVal).trim().toUpperCase()) && String(rawVal).trim() !== '';
+        const autoHit = autoHeaders[def.fieldCode];
 
-        // If field is DOCUMENT_TYPE, auto-resolve to official canonical type if possible
+        let valStr = hasDbVal ? String(rawVal).trim() : (autoHit?.value ? String(autoHit.value).trim() : '');
+        const autoSource = hasDbVal ? 'OCR' : autoHit?.source;
+
+        // If field is DOCUMENT_TYPE, auto-resolve to official canonical type
         if (def.fieldCode === 'DOCUMENT_TYPE') {
           const rawDocType = valStr || data.document?.classification_code || data.document?.document_type;
           valStr = matchCanonicalDocumentType(rawDocType);
         }
 
+        const effectiveConf = hasDbVal
+          ? Number(found?.confidence || 0.92)
+          : autoHit
+          ? Number(autoHit.confidence || 0.98)
+          : def.fieldCode === 'DOCUMENT_TYPE' && valStr
+          ? 0.98
+          : 0.5;
+
         return {
           fieldCode: def.fieldCode,
           fieldName: def.fieldCode.toLowerCase(),
-          displayLabel: def.displayLabel, // All in CAPITAL LETTERS
+          displayLabel: def.displayLabel,
           section: def.section,
           required: def.required || false,
+          optional: def.optional || false,
+          autoSource,
           value: valStr,
-          reviewedValue: valStr || (def.required ? 'NEEDS REVIEW' : 'NOT AVAILABLE'),
-          confidence: found?.confidence ? Number(found.confidence) : (def.fieldCode === 'DOCUMENT_TYPE' && valStr ? 0.95 : 0.5),
-          confidenceStatus: hasVal || (def.fieldCode === 'DOCUMENT_TYPE' && valStr) ? (found?.confidence_status || 'HIGH') : 'LOW',
+          reviewedValue: valStr,
+          confidence: effectiveConf,
+          confidenceStatus: valStr ? (effectiveConf >= 0.85 ? 'HIGH' : 'MEDIUM') : 'LOW',
           id: found?.id,
         };
       });
       setEditableFields(fields);
 
-      // Map line items with full canonical schema
+      const isDC = isDeliveryChallanDoc(
+        data.document?.document_type,
+        data.document?.original_filename,
+        data.document?.classification_code
+      );
+
+      // Map line items with full canonical schema (respecting 0% GST on Delivery Challans!)
       const lines: EditableLineItem[] = (data.lines || []).map((l: any, idx: number) => {
         const desc = l.reviewed_description || l.description || '';
-        const rawCat = l.reviewed_category_code || l.category_code || 'B. CNC MACHINES AND CAPITAL EQUIPMENT';
+        const rawCat = l.reviewed_category_code || l.category_code || 'U. PROFESSIONAL AND OTHER SERVICES';
         const subCat = l.reviewed_sub_category || l.sub_category || '';
         const qty = l.reviewed_quantity ?? l.quantity ?? 1;
         const rate = l.reviewed_unit_rate ?? l.unit_rate ?? 0;
         const discount = l.reviewed_discount ?? l.discount ?? 0;
         const taxable = l.reviewed_taxable_amount ?? l.taxable_amount ?? (Number(qty) * Number(rate) - Number(discount));
-        const taxRate = l.reviewed_tax_rate ?? l.tax_rate ?? 18;
-        const cgst = l.reviewed_cgst_amount ?? l.cgst_amount ?? 0;
-        const sgst = l.reviewed_sgst_amount ?? l.sgst_amount ?? 0;
-        const igst = l.reviewed_igst_amount ?? l.igst_amount ?? 0;
-        const tax = l.reviewed_tax_amount ?? l.tax_amount ?? (Number(cgst) + Number(sgst) + Number(igst));
-        const total = l.reviewed_total_amount ?? l.total_amount ?? (Number(taxable) + Number(tax));
+        const cgst = isDC ? 0 : Number(l.reviewed_cgst_amount ?? l.cgst_amount ?? 0);
+        const sgst = isDC ? 0 : Number(l.reviewed_sgst_amount ?? l.sgst_amount ?? 0);
+        const igst = isDC ? 0 : Number(l.reviewed_igst_amount ?? l.igst_amount ?? 0);
+        const rawTaxRate = l.reviewed_tax_rate ?? l.tax_rate;
+        const taxRate = isDC ? 0 : (rawTaxRate !== null && rawTaxRate !== undefined ? Number(rawTaxRate) : (cgst + sgst + igst > 0 ? 18 : 0));
+        const tax = isDC ? 0 : Number(l.reviewed_tax_amount ?? l.tax_amount ?? (cgst + sgst + igst));
+        const total = isDC ? Number(taxable) : Number(l.reviewed_total_amount ?? l.total_amount ?? (Number(taxable) + tax));
 
         return {
           id: l.id || `line-${idx + 1}`,
@@ -261,9 +291,9 @@ export default function DocumentsPage() {
           categoryCode: rawCat,
           subCategory: subCat,
           processStageCode: l.process_stage_code || l.costing_head || 'GENERAL',
-          destinationModule: l.reviewed_destination_module || l.destination_module || 'MACHINES & CAPEX',
+          destinationModule: l.reviewed_destination_module || l.destination_module || 'PURCHASE',
           capexOrOpex: (l.reviewed_capex_or_opex || l.capex_or_opex || (rawCat.includes('MACHINE') ? 'CAPEX' : 'OPEX')) as 'CAPEX' | 'OPEX',
-          costingHead: l.reviewed_costing_head || l.costing_head || 'MACHINES & CAPEX',
+          costingHead: l.reviewed_costing_head || l.costing_head || 'OTHER EXPENSES',
           confidence: Number(l.confidence || 0.95),
           confidenceStatus: l.confidence_status || 'HIGH',
           reviewStatus: (l.review_status || 'PENDING REVIEW') as 'PENDING REVIEW' | 'VERIFIED',
@@ -321,6 +351,41 @@ export default function DocumentsPage() {
       capexOrOpex: group?.defaultAccounting || 'OPEX',
     };
     setEditableLines(next);
+  }
+
+  function handleAutoApplyRoutingRules() {
+    if (!detail?.document || editableLines.length === 0) return;
+    const docTypeVal = editableFields.find((f) => f.fieldCode === 'DOCUMENT_TYPE')?.reviewedValue || detail.document.document_type;
+    const docNumVal = editableFields.find((f) => f.fieldCode === 'DOCUMENT_NUMBER')?.reviewedValue || detail.document.document_number;
+    const next = editableLines.map((line) => {
+      const routed = classifyLineWith3LayerEngine({
+        description: line.description,
+        currentCategory: line.categoryCode,
+        currentSubCategory: line.subCategory,
+        documentType: docTypeVal,
+        documentNumber: docNumVal,
+        filename: detail.document.original_filename,
+        classificationCode: detail.document.classification_code,
+        vendor: detail.vendorProfile,
+        unitRate: Number(line.unitRate || 0),
+        totalAmount: Number(line.totalAmount || 0),
+      });
+      const taxable = Number(line.taxableAmount || 0);
+      return {
+        ...line,
+        categoryCode: routed.categoryCode,
+        subCategory: routed.subCategory,
+        destinationModule: routed.destinationModule,
+        capexOrOpex: routed.capexOrOpex,
+        costingHead: routed.costingHead,
+        processStageCode: routed.costingHead,
+        ...(routed.forceZeroTax
+          ? { taxRate: 0, cgstAmount: 0, sgstAmount: 0, igstAmount: 0, taxAmount: 0, totalAmount: taxable }
+          : {}),
+      };
+    });
+    setEditableLines(next);
+    setMessage('✓ Applied 3-Layer A–V Master Routing & Tax rules to all line items. Click "Save Changes" to persist.');
   }
 
   function handleAddLine() {
@@ -807,25 +872,29 @@ export default function DocumentsPage() {
     setExpandedVendors(next);
   };
 
-  // Filtered fields based on active tab
+  // Filtered fields based on active tab + clean core vs. collapsible optional toggle
   const displayedFields = useMemo(() => {
-    if (activeHeaderTab === 'VENDOR') {
-      return editableFields.filter((f) => f.section === 'VENDOR');
-    }
-    if (activeHeaderTab === 'DOCUMENT') {
-      return editableFields.filter(
-        (f) =>
+    const byTab = editableFields.filter((f) => {
+      if (activeHeaderTab === 'VENDOR') return f.section === 'VENDOR';
+      if (activeHeaderTab === 'DOCUMENT') {
+        return (
           f.section === 'DOCUMENT_IDENTIFICATION' ||
           f.section === 'PURCHASE_ORDER' ||
           f.section === 'DELIVERY_CHALLAN' ||
           f.section === 'CUSTOMER'
-      );
-    }
-    if (activeHeaderTab === 'FINANCIAL') {
-      return editableFields.filter((f) => f.section === 'TAX_FINANCIAL');
-    }
-    return editableFields;
-  }, [editableFields, activeHeaderTab]);
+        );
+      }
+      if (activeHeaderTab === 'FINANCIAL') return f.section === 'TAX_FINANCIAL';
+      return true;
+    });
+    if (showOptionalFields) return byTab;
+    return byTab.filter((f) => !f.optional);
+  }, [editableFields, activeHeaderTab, showOptionalFields]);
+
+  const optionalFieldsCount = useMemo(
+    () => editableFields.filter((f) => f.optional).length,
+    [editableFields]
+  );
 
   const filteredLines = useMemo(() => {
     if (!lineFilter) return editableLines;
@@ -2134,6 +2203,22 @@ export default function DocumentsPage() {
                       <button
                         type="button"
                         className="ghost"
+                        onClick={handleAutoApplyRoutingRules}
+                        style={{
+                          fontSize: 11,
+                          padding: '5px 12px',
+                          fontWeight: 750,
+                          color: '#0f766e',
+                          borderColor: '#5eead4',
+                          background: '#f0fdfa',
+                        }}
+                        title="Apply 3-Layer A–V Master Routing Rules & Delivery Challan 0% GST Gate automatically"
+                      >
+                        ⚡ Auto-Route A–V
+                      </button>
+                      <button
+                        type="button"
+                        className="ghost"
                         onClick={handleAddLine}
                         style={{ fontSize: 11, padding: '5px 12px', fontWeight: 700 }}
                       >
@@ -3086,14 +3171,14 @@ export default function DocumentsPage() {
                     </div>
 
                     {/* Card / Section Filter */}
-                    <div style={{ display: 'flex', gap: 6 }}>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
                       <button
                         type="button"
                         className={activeHeaderTab === 'ALL' ? 'primary' : 'ghost'}
                         onClick={() => setActiveHeaderTab('ALL')}
                         style={{ fontSize: 11, padding: '4px 10px' }}
                       >
-                        ALL FIELDS ({editableFields.length})
+                        CORE FIELDS ({editableFields.filter((f) => !f.optional).length})
                       </button>
                       <button
                         type="button"
@@ -3119,6 +3204,21 @@ export default function DocumentsPage() {
                       >
                         TAX &amp; FINANCIAL
                       </button>
+                      <button
+                        type="button"
+                        className="ghost"
+                        onClick={() => setShowOptionalFields((v) => !v)}
+                        style={{
+                          fontSize: 11,
+                          padding: '4px 10px',
+                          borderColor: showOptionalFields ? '#0f766e' : '#cbd5e1',
+                          color: showOptionalFields ? '#0f766e' : '#475569',
+                          background: showOptionalFields ? '#f0fdfa' : '#ffffff',
+                          fontWeight: 700,
+                        }}
+                      >
+                        {showOptionalFields ? '▾ Hide Optional & UCON' : `▸ Optional & UCON (${optionalFieldsCount})`}
+                      </button>
                     </div>
                   </div>
 
@@ -3137,6 +3237,22 @@ export default function DocumentsPage() {
                     {displayedFields.map((f) => {
                       const globalIdx = editableFields.findIndex((item) => item.fieldCode === f.fieldCode);
                       const isMissing = !f.reviewedValue || f.reviewedValue === 'NOT AVAILABLE' || f.reviewedValue === 'NEEDS REVIEW';
+                      const badgeText = !isMissing
+                        ? f.autoSource === 'AUTO_VENDOR'
+                          ? 'AUTO · VENDOR'
+                          : f.autoSource === 'AUTO_UCON'
+                          ? 'AUTO · UCON'
+                          : f.autoSource === 'AUTO_CALC'
+                          ? 'AUTO · CALC'
+                          : `${(Number(f.confidence || 0.92) * 100).toFixed(0)}%`
+                        : f.required
+                        ? 'MISSING'
+                        : 'OPTIONAL';
+                      const badgeClass = !isMissing
+                        ? 'green'
+                        : f.required
+                        ? 'red'
+                        : '';
                       return (
                         <div
                           key={f.fieldCode}
@@ -3153,10 +3269,21 @@ export default function DocumentsPage() {
                               {f.displayLabel} {f.required && <span style={{ color: '#ef4444' }}>*</span>}
                             </span>
                             <span
-                              className={`badge ${f.confidenceStatus === 'HIGH' ? 'green' : f.confidenceStatus === 'MEDIUM' ? 'amber' : 'red'}`}
-                              style={{ fontSize: 9, padding: '2px 5px' }}
+                              className={badgeClass ? `badge ${badgeClass}` : undefined}
+                              style={
+                                badgeClass
+                                  ? { fontSize: 9, padding: '2px 5px' }
+                                  : {
+                                      fontSize: 9,
+                                      padding: '2px 6px',
+                                      borderRadius: 99,
+                                      background: '#f1f5f9',
+                                      color: '#64748b',
+                                      fontWeight: 700,
+                                    }
+                              }
                             >
-                              {isMissing ? 'NOT AVAILABLE' : `${(Number(f.confidence || 0.8) * 100).toFixed(0)}%`}
+                              {badgeText}
                             </span>
                           </div>
 
@@ -3166,7 +3293,7 @@ export default function DocumentsPage() {
                                 width: '100%',
                                 fontSize: 12,
                                 fontWeight: 700,
-                                color: f.reviewedValue && f.reviewedValue !== 'NOT AVAILABLE' && f.reviewedValue !== 'NEEDS REVIEW' ? '#0f172a' : '#94a3b8',
+                                color: !isMissing ? '#0f172a' : '#94a3b8',
                                 padding: '5px 8px',
                                 border: isMissing && f.required ? '1.5px solid #f87171' : '1px solid #cbd5e1',
                                 borderRadius: 5,
@@ -3196,19 +3323,42 @@ export default function DocumentsPage() {
                                 width: '100%',
                                 fontSize: 12,
                                 fontWeight: isMissing ? 500 : 650,
-                                color: isMissing ? '#94a3b8' : '#0f172a',
+                                color: isMissing ? '#64748b' : '#0f172a',
                                 padding: '5px 8px',
                                 border: '1px solid #e2e8f0',
                                 borderRadius: 5,
                                 background: isMissing ? '#f8fafc' : '#fff',
                               }}
-                              value={f.reviewedValue}
+                              value={isMissing ? '' : f.reviewedValue}
                               onChange={(e) => {
+                                const val = e.target.value;
                                 const next = [...editableFields];
-                                next[globalIdx].reviewedValue = e.target.value;
+                                next[globalIdx].reviewedValue = val;
+                                next[globalIdx].value = val;
+                                // Auto-recalculate Financial Year live when Document Date changes
+                                if (f.fieldCode === 'DOCUMENT_DATE') {
+                                  const fy = computeIndianFY(val);
+                                  const fyIdx = next.findIndex((item) => item.fieldCode === 'FINANCIAL_YEAR');
+                                  if (fy && fyIdx >= 0) {
+                                    next[fyIdx].reviewedValue = fy;
+                                    next[fyIdx].value = fy;
+                                    next[fyIdx].autoSource = 'AUTO_CALC';
+                                  }
+                                }
+                                // Auto-recalculate GST Total live when CGST / SGST / IGST change
+                                if (['CGST_AMOUNT', 'SGST_AMOUNT', 'IGST_AMOUNT'].includes(f.fieldCode)) {
+                                  const getN = (code: string) => Number(next.find((x) => x.fieldCode === code)?.reviewedValue || 0) || 0;
+                                  const sum = Number((getN('CGST_AMOUNT') + getN('SGST_AMOUNT') + getN('IGST_AMOUNT')).toFixed(2));
+                                  const taxIdx = next.findIndex((item) => item.fieldCode === 'TOTAL_TAX_AMOUNT');
+                                  if (taxIdx >= 0) {
+                                    next[taxIdx].reviewedValue = String(sum);
+                                    next[taxIdx].value = String(sum);
+                                    next[taxIdx].autoSource = 'AUTO_CALC';
+                                  }
+                                }
                                 setEditableFields(next);
                               }}
-                              placeholder="NOT AVAILABLE / NEEDS REVIEW"
+                              placeholder={f.required ? 'Enter required value…' : 'Optional — leave blank if not on bill'}
                             />
                           )}
                         </div>
