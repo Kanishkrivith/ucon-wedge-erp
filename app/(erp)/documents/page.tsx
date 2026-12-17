@@ -105,7 +105,15 @@ export default function DocumentsPage() {
 
   const folderInputRef = useRef<HTMLInputElement>(null);
   const multiFileInputRef = useRef<HTMLInputElement>(null);
+  const rightPaneScrollRef = useRef<HTMLDivElement>(null);
   const viewerRef = useRef<HTMLElement>(null);
+
+  const cleanDocName = (name?: string | null): string => {
+    const raw = String(name || '').trim();
+    if (!raw) return 'Document';
+    const parts = raw.split(/[\\/]/).filter(Boolean);
+    return parts[parts.length - 1] || raw;
+  };
 
   async function load() {
     setLoading(true);
@@ -440,11 +448,12 @@ export default function DocumentsPage() {
     setBatchProgress({ active: true, total, done: 0, uploaded: 0, skipped: 0, failed: 0, currentFile: queuedFiles[0].name, logs: [] });
 
     const uploadSingle = async (file: File) => {
+      const displayFileName = cleanDocName(file.name);
       const rel = ((file as any).webkitRelativePath as string) || '';
       const subFolder = rel.includes('/') ? rel.split('/').slice(0, -1).join('/') : queuedFolderName || 'Direct Upload';
       try {
         const fd = new FormData();
-        fd.append('file', file);
+        fd.append('file', file, displayFileName);
         fd.append('sourceFolder', subFolder);
         fd.append('batchCode', queuedFolderName || '');
 
@@ -456,13 +465,13 @@ export default function DocumentsPage() {
 
         if (res.status === 409) {
           skipped += 1;
-          logs.unshift({ name: file.name, status: 'DUP', detail: 'Already in vault (skipped duplicate)' });
+          logs.unshift({ name: displayFileName, status: 'DUP', detail: 'Already in vault (skipped duplicate)' });
         } else if (!res.ok) {
           failed += 1;
-          logs.unshift({ name: file.name, status: 'ERR', detail: data.error || `HTTP ${res.status}` });
+          logs.unshift({ name: displayFileName, status: 'ERR', detail: data.error || `HTTP ${res.status}` });
         } else {
           uploaded += 1;
-          logs.unshift({ name: file.name, status: 'OK', detail: data.needsScan ? 'Stored · Running AI OCR' : 'Ingested & OCR Extracted' });
+          logs.unshift({ name: displayFileName, status: 'OK', detail: data.needsScan ? 'Stored · Running AI OCR' : 'Ingested & OCR Extracted' });
           if (data.needsScan && data.documentId) {
             fetch('/api/documents', {
               method: 'PATCH',
@@ -473,7 +482,7 @@ export default function DocumentsPage() {
         }
       } catch (err: any) {
         failed += 1;
-        logs.unshift({ name: file.name, status: 'ERR', detail: err?.message || 'Network error' });
+        logs.unshift({ name: displayFileName, status: 'ERR', detail: err?.message || 'Network error' });
       } finally {
         done += 1;
         setBatchProgress({
@@ -483,7 +492,7 @@ export default function DocumentsPage() {
           uploaded,
           skipped,
           failed,
-          currentFile: done < total ? queuedFiles[Math.min(done, total - 1)].name : 'Completed',
+          currentFile: done < total ? cleanDocName(queuedFiles[Math.min(done, total - 1)].name) : 'Completed',
           logs: logs.slice(0, 40),
         });
       }
@@ -652,20 +661,31 @@ export default function DocumentsPage() {
     }
   }
 
-  // Classify every document into clean visual Entity Icon categories for the Left Explorer Pane
+  // Classify every document strictly into business Document Entity categories (never uploaded folders)
   const getDocEntityKeys = (r: any): string[] => {
     const keys: string[] = ['ALL'];
     const dt = String(r.document_type || '').toUpperCase();
     const cls = String(r.classification_code || '').toUpperCase();
     const dest = String(r.destination_module || '').toUpperCase();
-    const fn = String(r.original_filename || '').toUpperCase();
+    const fn = cleanDocName(r.original_filename).toUpperCase();
+    const docNum = String(r.document_number || '').toUpperCase();
     const vend = String(r.vendor_name || '').toUpperCase();
-    const combined = `${dt} ${cls} ${dest} ${fn} ${vend}`;
+    const combined = `${dt} ${cls} ${dest} ${fn} ${docNum} ${vend}`;
+
+    const isPoOrWo =
+      dt === 'PO' ||
+      dt === 'WO' ||
+      cls.includes('PURCHASE ORDER') ||
+      cls.includes('WORK ORDER') ||
+      /\b(PO|WO)\b/.test(fn) ||
+      docNum.includes('/WO/') ||
+      docNum.includes('/PO/');
+    const isDc = dt === 'DC' || cls.includes('CHALLAN') || /\bDC\b/.test(cls) || /\bDC\b/.test(fn);
 
     if (r.status === 'PENDING_REVIEW' || r.status === 'DRAFT') keys.push('PENDING');
-    if (dt === 'PO' || cls.includes('PURCHASE ORDER')) keys.push('PO');
-    if (dt === 'DC' || cls.includes('CHALLAN') || cls.includes('DC')) keys.push('DC');
-    if (dt === 'INVOICE' || cls.includes('INVOICE')) keys.push('TAX_INVOICE');
+    if (isPoOrWo) keys.push('PO');
+    if (isDc) keys.push('DC');
+    if ((dt === 'INVOICE' && !isPoOrWo && !isDc) || cls.includes('INVOICE')) keys.push('TAX_INVOICE');
     if (
       dt === 'MACHINE_INVOICE' ||
       dt === 'CAPEX' ||
@@ -719,22 +739,17 @@ export default function DocumentsPage() {
     if (dt === 'MTC' || dt === 'TEST_REPORT' || combined.includes('MTC') || combined.includes('TEST') || combined.includes('CALIBRATION')) {
       keys.push('QUALITY_MTC');
     }
-    if (r.source_folder && r.source_folder !== 'Direct Upload') {
-      keys.push(`FOLDER:${r.source_folder}`);
-    }
     return keys;
   };
 
   const entityDefs = useMemo(() => {
     const counts: Record<string, number> = {};
-    const folderNames = new Set<string>();
     for (const r of rows) {
       for (const k of getDocEntityKeys(r)) {
         counts[k] = (counts[k] || 0) + 1;
-        if (k.startsWith('FOLDER:')) folderNames.add(k.slice(7));
       }
     }
-    const base = [
+    return [
       { key: 'ALL', icon: '🗂️', label: 'All Documents', color: '#0b2345', bg: '#eff6ff', count: counts['ALL'] || 0 },
       { key: 'PENDING', icon: '⏳', label: 'Pending Review', color: '#b45309', bg: '#fffbeb', count: counts['PENDING'] || 0 },
       { key: 'TAX_INVOICE', icon: '🧾', label: 'Tax Invoices', color: '#1d4ed8', bg: '#eff6ff', count: counts['TAX_INVOICE'] || 0 },
@@ -747,17 +762,6 @@ export default function DocumentsPage() {
       { key: 'TOOLS_SPRINGS', icon: '🔧', label: 'Tools, Taps & Springs', color: '#7c3aed', bg: '#f5f3ff', count: counts['TOOLS_SPRINGS'] || 0 },
       { key: 'QUALITY_MTC', icon: '🧪', label: 'MTC & Test Reports', color: '#be185d', bg: '#fdf2f8', count: counts['QUALITY_MTC'] || 0 },
     ];
-    const folders = Array.from(folderNames)
-      .sort()
-      .map((fname) => ({
-        key: `FOLDER:${fname}`,
-        icon: '📁',
-        label: fname,
-        color: '#0f766e',
-        bg: '#f0fdfa',
-        count: counts[`FOLDER:${fname}`] || 0,
-      }));
-    return { base, folders };
   }, [rows]);
 
   const filteredRows = useMemo(() => {
@@ -769,11 +773,10 @@ export default function DocumentsPage() {
       }
       if (!query) return true;
       return (
-        (r.original_filename || '').toLowerCase().includes(query) ||
+        cleanDocName(r.original_filename).toLowerCase().includes(query) ||
         (r.vendor_name || '').toLowerCase().includes(query) ||
         (r.document_number || '').toLowerCase().includes(query) ||
-        (r.classification_code || '').toLowerCase().includes(query) ||
-        (r.source_folder || '').toLowerCase().includes(query)
+        (r.classification_code || '').toLowerCase().includes(query)
       );
     });
   }, [rows, activeEntity, q]);
@@ -1113,17 +1116,22 @@ export default function DocumentsPage() {
           border: '1.5px solid #cbd5e1',
           display: 'grid',
           gridTemplateColumns: 'minmax(230px, 275px) minmax(0, 1fr)',
-          minHeight: 540,
-          maxHeight: 680,
+          gridTemplateRows: 'minmax(0, 1fr)',
+          height: 'min(76vh, 760px)',
+          minHeight: 560,
+          maxHeight: 760,
         }}
       >
-        {/* LEFT PANE: Visual Entity Icon Directory */}
+        {/* LEFT PANE: Visual Entity Icon Directory (Business Document Entities Only) */}
         <aside
           style={{
             background: '#f8fafc',
             borderRight: '1.5px solid #e2e8f0',
             padding: 12,
+            height: '100%',
+            minHeight: 0,
             overflowY: 'auto',
+            overscrollBehavior: 'contain',
             display: 'flex',
             flexDirection: 'column',
             gap: 4,
@@ -1133,13 +1141,16 @@ export default function DocumentsPage() {
             DOCUMENT ENTITIES
           </div>
 
-          {entityDefs.base.map((ent) => {
+          {entityDefs.map((ent) => {
             const isActive = activeEntity === ent.key;
             return (
               <button
                 key={ent.key}
                 type="button"
-                onClick={() => setActiveEntity(ent.key)}
+                onClick={() => {
+                  setActiveEntity(ent.key);
+                  if (rightPaneScrollRef.current) rightPaneScrollRef.current.scrollTop = 0;
+                }}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -1153,6 +1164,7 @@ export default function DocumentsPage() {
                   textAlign: 'left',
                   fontWeight: isActive ? 800 : 650,
                   fontSize: 12.5,
+                  flexShrink: 0,
                   transition: 'all 0.12s ease',
                 }}
               >
@@ -1189,48 +1201,20 @@ export default function DocumentsPage() {
               </button>
             );
           })}
-
-          {entityDefs.folders.length > 0 && (
-            <>
-              <div style={{ fontSize: 10, fontWeight: 850, letterSpacing: '1px', color: '#64748b', padding: '12px 8px 6px', textTransform: 'uppercase', borderTop: '1px solid #e2e8f0', marginTop: 8 }}>
-                UPLOADED FOLDERS ({entityDefs.folders.length})
-              </div>
-              {entityDefs.folders.map((fld) => {
-                const isActive = activeEntity === fld.key;
-                return (
-                  <button
-                    key={fld.key}
-                    type="button"
-                    onClick={() => setActiveEntity(fld.key)}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 8,
-                      padding: '8px 10px',
-                      borderRadius: 8,
-                      border: isActive ? '1.5px solid #0f766e' : '1px solid transparent',
-                      background: isActive ? '#0f766e' : 'transparent',
-                      color: isActive ? '#ffffff' : '#1e293b',
-                      textAlign: 'left',
-                      fontWeight: 700,
-                      fontSize: 12,
-                    }}
-                  >
-                    <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                      <span>📁</span>
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fld.label}</span>
-                    </span>
-                    <span style={{ fontSize: 10.5, fontWeight: 800, opacity: 0.85 }}>{fld.count}</span>
-                  </button>
-                );
-              })}
-            </>
-          )}
         </aside>
 
         {/* RIGHT PANE: Nested List-Within-a-List (Vendor Groups -> Documents) OR Card Pattern */}
-        <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, overflow: 'hidden', background: '#ffffff' }}>
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            height: '100%',
+            minHeight: 0,
+            minWidth: 0,
+            overflow: 'hidden',
+            background: '#ffffff',
+          }}
+        >
           {/* Right Pane Toolbar */}
           <div
             style={{
@@ -1318,7 +1302,17 @@ export default function DocumentsPage() {
           </div>
 
           {/* Right Pane Scrollable Content */}
-          <div style={{ flex: 1, overflowY: 'auto', padding: 14 }}>
+          <div
+            ref={rightPaneScrollRef}
+            style={{
+              flex: '1 1 0%',
+              minHeight: 0,
+              overflowY: 'auto',
+              overflowX: 'hidden',
+              overscrollBehavior: 'contain',
+              padding: '14px 14px 28px',
+            }}
+          >
             {loading ? (
               <div className="empty">Loading document explorer…</div>
             ) : filteredRows.length === 0 ? (
@@ -1414,16 +1408,18 @@ export default function DocumentsPage() {
                                 }}
                               >
                                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
+                                  <span style={{ fontSize: 10.5, fontWeight: 700, color: '#94a3b8', minWidth: 26, textAlign: 'right', flexShrink: 0 }}>
+                                    {idx + 1}.
+                                  </span>
                                   <span style={{ fontSize: 15, flexShrink: 0 }}>{isXls ? '📊' : isImg ? '🖼️' : '📄'}</span>
                                   <div style={{ minWidth: 0 }}>
                                     <div style={{ fontSize: 12.5, fontWeight: 750, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                                      {d.original_filename}
+                                      {cleanDocName(d.original_filename)}
                                     </div>
                                     <div style={{ fontSize: 10.5, color: '#64748b' }}>
                                       {d.document_date ? new Date(d.document_date).toLocaleDateString('en-GB') : 'Date pending'} ·{' '}
                                       <b>{d.classification_code || d.document_type}</b>
                                       {d.document_number ? ` · #${d.document_number}` : ''}
-                                      {d.source_folder && d.source_folder !== 'Direct Upload' ? ` · 📁 ${d.source_folder}` : ''}
                                     </div>
                                   </div>
                                 </div>
@@ -1485,10 +1481,11 @@ export default function DocumentsPage() {
             ) : (
               /* VISUAL CARD GRID PATTERN */
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 12 }}>
-                {filteredRows.slice(0, 120).map((d) => {
+                {filteredRows.map((d) => {
                   const isSel = selected?.id === d.id;
-                  const isImg = /\.(png|jpe?g|webp|bmp)$/i.test(d.original_filename || '');
-                  const isXls = /\.xlsx?$/i.test(d.original_filename || '');
+                  const cleanName = cleanDocName(d.original_filename);
+                  const isImg = /\.(png|jpe?g|webp|bmp)$/i.test(cleanName);
+                  const isXls = /\.xlsx?$/i.test(cleanName);
                   return (
                     <div
                       key={d.id}
@@ -1512,7 +1509,7 @@ export default function DocumentsPage() {
                         </span>
                       </div>
                       <div style={{ fontSize: 12.5, fontWeight: 800, color: '#0b2345', wordBreak: 'break-word', lineHeight: 1.3 }}>
-                        {d.original_filename}
+                        {cleanName}
                       </div>
                       <div style={{ fontSize: 11, color: '#475569' }}>
                         {d.vendor_name || 'Vendor pending'}
@@ -1558,7 +1555,7 @@ export default function DocumentsPage() {
             <div>
               <div className="eyebrow">HUMAN VERIFICATION &amp; CONTROLLED ERP POSTING WORKSPACE</div>
               <h2 style={{ fontSize: 20, fontWeight: 850, margin: '4px 0', color: 'var(--navy)' }}>
-                {detail.document?.original_filename}
+                {cleanDocName(detail.document?.original_filename)}
               </h2>
               <div style={{ fontSize: 11, color: 'var(--muted)', display: 'flex', gap: 12, alignItems: 'center' }}>
                 <span>STATUS: <b style={{ color: detail.document?.status === 'VERIFIED' ? 'var(--green)' : 'var(--amber)' }}>{detail.document?.status}</b></span>

@@ -244,7 +244,12 @@ export async function POST(req: Request) {
       effectiveStorageRoot = path.join(os.tmpdir(), 'ucon_storage', 'documents');
       await fs.mkdir(effectiveStorageRoot, { recursive: true });
     }
-    const ext = (path.extname(file.name) || '.pdf').toLowerCase();
+    const cleanOriginalName =
+      String(file.name || 'document.pdf')
+        .split(/[\\/]/)
+        .filter(Boolean)
+        .pop() || file.name;
+    const ext = (path.extname(cleanOriginalName) || '.pdf').toLowerCase();
     const isExcel =
       ext === '.xlsx' ||
       ext === '.xls' ||
@@ -256,7 +261,7 @@ export async function POST(req: Request) {
       : 'SCANNED_PDF';
     const mimeType = file.type || (isExcel ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'application/pdf');
 
-    const filename = `${crypto.randomUUID()}-${file.name.replace(/[^a-zA-Z0-9._-]+/g, '_')}`;
+    const filename = `${crypto.randomUUID()}-${cleanOriginalName.replace(/[^a-zA-Z0-9._-]+/g, '_')}`;
     const filePath = path.join(effectiveStorageRoot, filename);
     await fs.writeFile(filePath, buffer);
 
@@ -270,7 +275,7 @@ export async function POST(req: Request) {
       ) VALUES ($1, 'INVOICE', $2, $3, $4, $5, $6, $7, $8, $9, 'PENDING_REVIEW', $10, $11)
       RETURNING id`,
       [
-        file.name,
+        cleanOriginalName,
         sourceKind,
         `local://documents/${filename}`,
         filePath,
