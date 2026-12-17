@@ -120,7 +120,7 @@ export default function ERPLayout({ children }: { children: React.ReactNode }) {
 
         <div className="user-mobile-info">
           <span>{user?.name || 'Logged in user'}</span>
-          <small>{user?.role || 'Staff'}</small>
+          <small>{user?.designation || user?.role || 'Staff'}</small>
         </div>
 
         <div className="nav-label">ALL MODULES</div>
@@ -173,7 +173,7 @@ export default function ERPLayout({ children }: { children: React.ReactNode }) {
             </button>
             <div className="user-pill">
               <span>{user?.name || 'Staff User'}</span>
-              <small>{user?.role || 'User'}</small>
+              <small>{user?.designation || user?.role || 'User'}</small>
             </div>
             <button
               type="button"

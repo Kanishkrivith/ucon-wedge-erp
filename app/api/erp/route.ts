@@ -402,9 +402,9 @@ export async function GET(req: Request) {
     // 8. Admin Users & Permissions
     if (resource === 'admin') {
       await requireSuperAdmin();
-      const [users, audit] = await Promise.all([
+      const [users, audit, rolesRes] = await Promise.all([
         pool.query(`
-          SELECT id, name, email, role, active, account_status, requested_at, last_login_at
+          SELECT id, name, email, role, designation, department, user_code, active, account_status, requested_at, last_login_at
           FROM users
           ORDER BY created_at DESC
         `),
@@ -415,8 +415,13 @@ export async function GET(req: Request) {
           ORDER BY al.changed_at DESC
           LIMIT 100
         `),
+        pool.query(`SELECT unnest(enum_range(NULL::user_role))::text AS role`),
       ]);
-      return ok({ users: users.rows, audit: audit.rows });
+      return ok({
+        users: users.rows,
+        audit: audit.rows,
+        availableRoles: rolesRes.rows.map((r: any) => r.role),
+      });
     }
 
     return ok({ error: 'Unknown resource' }, { status: 404 });
@@ -721,6 +726,57 @@ export async function POST(req: Request) {
         `INSERT INTO audit_log (entity_type, entity_id, action, new_value, changed_by)
          VALUES ('users', $1, 'STATUS_UPDATE', $2, $3)`,
         [body.userId, JSON.stringify({ status: body.status, active: isActive }), u.id]
+      );
+
+      return ok({ ok: true });
+    }
+
+    // 9. Update User Role, Designation & Department (Super Admin)
+    if (r === 'user_update') {
+      await requireSuperAdmin();
+      const targetUserId = String(body.userId || '').trim();
+      const newRole = String(body.role || '').trim();
+      const newDesignation = String(body.designation || '').trim();
+      const newDepartment = String(body.department || '').trim();
+      const newName = String(body.name || '').trim();
+
+      if (!targetUserId || !newRole) {
+        return ok({ error: 'User ID and Role are required.' }, { status: 400 });
+      }
+
+      if (targetUserId === u.id && newRole !== 'Super Admin') {
+        return ok({ error: 'You cannot remove your own Super Admin role while logged in.' }, { status: 400 });
+      }
+
+      const prevRes = await pool.query(
+        `SELECT name, role, designation, department FROM users WHERE id = $1 LIMIT 1`,
+        [targetUserId]
+      );
+      if (!prevRes.rows[0]) {
+        return ok({ error: 'User not found.' }, { status: 404 });
+      }
+      const prev = prevRes.rows[0];
+
+      await pool.query(
+        `UPDATE users
+         SET role = $1::user_role,
+             designation = $2,
+             department = $3,
+             name = COALESCE(NULLIF($4, ''), name),
+             updated_at = now()
+         WHERE id = $5`,
+        [newRole, newDesignation || newRole, newDepartment || prev.department || '', newName, targetUserId]
+      );
+
+      await pool.query(
+        `INSERT INTO audit_log (entity_type, entity_id, action, old_value, new_value, changed_by)
+         VALUES ('users', $1, 'ROLE_DESIGNATION_UPDATED', $2, $3, $4)`,
+        [
+          targetUserId,
+          JSON.stringify({ name: prev.name, role: prev.role, designation: prev.designation, department: prev.department }),
+          JSON.stringify({ name: newName || prev.name, role: newRole, designation: newDesignation || newRole, department: newDepartment || prev.department }),
+          u.id,
+        ]
       );
 
       return ok({ ok: true });
