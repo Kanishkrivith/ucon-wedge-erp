@@ -45,7 +45,7 @@ button { cursor: pointer; }
   z-index: 100;
 }
 
-.brand { display: flex; align-items: center; gap: 12px; padding: 6px 8px 24px; }
+.brand { display: flex; align-items: center; gap: 12px; padding: 4px 8px 16px; flex-shrink: 0; }
 .brand-mark {
   width: 42px;
   height: 42px;
@@ -70,12 +70,12 @@ button { cursor: pointer; }
 }
 .nav-label { padding: 6px 10px 10px; }
 
-.sidebar nav { display: grid; gap: 4px; }
+.sidebar nav { display: grid; gap: 2px; flex: 1; overflow-y: auto; min-height: 0; align-content: start; padding-right: 2px; }
 .sidebar nav a {
-  padding: 10px 12px;
-  border-radius: 9px;
+  padding: 8px 11px;
+  border-radius: 8px;
   color: #b9cbe0;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   display: flex;
   gap: 10px;
@@ -89,19 +89,25 @@ button { cursor: pointer; }
 .sidebar nav i { font-style: normal; width: 18px; text-align: center; }
 
 .sidebar-bottom {
-  margin-top: auto;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
-  padding: 14px 6px 4px;
+  margin-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 12px 6px 4px;
+  flex-shrink: 0;
 }
-.security { font-size: 11px; color: #8ee1bd; margin-bottom: 10px; font-weight: 600; }
+.security { font-size: 11px; color: #8ee1bd; margin-bottom: 8px; font-weight: 600; }
 .sidebar-bottom button {
-  border: 0;
-  background: transparent;
-  color: #b9cbe0;
-  padding: 6px 4px;
+  width: 100%;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #eaf1fb;
+  padding: 7px 10px;
   font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  transition: background 0.15s ease;
 }
-.sidebar-bottom button:hover { color: #fff; }
+.sidebar-bottom button:hover { background: rgba(220, 38, 38, 0.85); border-color: #ef4444; color: #fff; }
 
 /* ERP Main Content */
 .erp-main { margin-left: 250px; width: calc(100% - 250px); min-height: 100vh; }

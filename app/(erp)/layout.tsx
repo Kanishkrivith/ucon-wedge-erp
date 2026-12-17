@@ -175,6 +175,23 @@ export default function ERPLayout({ children }: { children: React.ReactNode }) {
               <span>{user?.name || 'Staff User'}</span>
               <small>{user?.role || 'User'}</small>
             </div>
+            <button
+              type="button"
+              onClick={logout}
+              title="Sign out of UCON ERP"
+              style={{
+                border: '1px solid #fecaca',
+                background: '#fff1f2',
+                color: '#be123c',
+                borderRadius: 9,
+                padding: '8px 12px',
+                fontSize: 12,
+                fontWeight: 750,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Sign Out
+            </button>
           </div>
         </header>
 
