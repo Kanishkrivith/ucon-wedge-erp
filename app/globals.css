@@ -1013,3 +1013,51 @@ button { cursor: pointer; }
   }
 }
 
+/* Luxury Executive BI Command Center Responsive Grids */
+.exec-bi-layout {
+  display: grid;
+  grid-template-columns: minmax(196px, 224px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.exec-bi-slicers {
+  position: sticky;
+  top: 86px;
+}
+.exec-bi-row3 {
+  display: grid;
+  grid-template-columns: minmax(300px, 1.45fr) minmax(220px, 1fr) minmax(220px, 1fr);
+  gap: 14px;
+}
+.exec-bi-row2 {
+  display: grid;
+  grid-template-columns: minmax(340px, 1.3fr) minmax(280px, 1fr);
+  gap: 14px;
+}
+
+@media (max-width: 1260px) {
+  .exec-bi-row3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .exec-bi-row3 > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 980px) {
+  .exec-bi-layout {
+    grid-template-columns: 1fr;
+  }
+  .exec-bi-slicers {
+    position: static;
+  }
+  .exec-bi-row2,
+  .exec-bi-row3 {
+    grid-template-columns: 1fr;
+  }
+  .exec-bi-row3 > :first-child {
+    grid-column: auto;
+  }
+}
+
+

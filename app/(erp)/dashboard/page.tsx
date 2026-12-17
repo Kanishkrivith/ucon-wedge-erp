@@ -3,8 +3,9 @@
 import { useERP, Stat } from '../_components/ModulePage';
 import { RobotIcon, FormattedAiText } from '../_components/UconAiCopilot';
 import { useGeminiVoiceInput } from '../_components/useGeminiVoiceInput';
+import ExecutiveBiDashboard from './_components/ExecutiveBiDashboard';
 import Link from 'next/link';
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 
 const PRESET_QUERIES = [
   'What is the current status of production?',
@@ -24,6 +25,26 @@ function fmtINR(val: any, decimals = 0): string {
 }
 
 export default function DashboardPage() {
+  const [userRole, setUserRole] = useState<string | null>(null);
+  const [roleChecked, setRoleChecked] = useState(false);
+  const [viewMode, setViewMode] = useState<'EXECUTIVE' | 'CLASSIC'>('EXECUTIVE');
+
+  useEffect(() => {
+    fetch('/api/auth/me')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((x) => {
+        const role = x?.user?.role || null;
+        setUserRole(role);
+        if (role !== 'Super Admin' && role !== 'MD') {
+          setViewMode('CLASSIC');
+        }
+      })
+      .catch(() => {})
+      .finally(() => setRoleChecked(true));
+  }, []);
+
+  const isExecutive = userRole === 'Super Admin' || userRole === 'MD';
+
   const { data, loading, reload } = useERP('dashboard');
   const metrics = data?.metrics || {};
   const capexMachines: any[] = data?.capexMachines || [];
@@ -103,6 +124,23 @@ export default function DashboardPage() {
     }
   }
 
+  if (!roleChecked) {
+    return (
+      <div style={{ padding: 48, textAlign: 'center', color: '#64748b', fontSize: 13 }}>
+        Loading Manufacturing Command Center…
+      </div>
+    );
+  }
+
+  if (isExecutive && viewMode === 'EXECUTIVE') {
+    return (
+      <ExecutiveBiDashboard
+        showOpsToggle={userRole === 'Super Admin'}
+        onSwitchToOps={() => setViewMode('CLASSIC')}
+      />
+    );
+  }
+
   return (
     <div className="page">
       <div className="section-intro">
@@ -110,12 +148,32 @@ export default function DashboardPage() {
           <div className="eyebrow">MANAGEMENT COMMAND CENTER</div>
           <h1>UCON Wedge ERP Dashboard</h1>
           <p>
-            Real-time manufacturing oversight, verified CAPEX machinery investment, 535 scanned document audit, and operational intelligence.
+            Real-time manufacturing oversight, verified CAPEX machinery investment, scanned document audit, and operational intelligence.
           </p>
         </div>
-        <button className="ghost" onClick={reload}>
-          Refresh Metrics
-        </button>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          {isExecutive && (
+            <button
+              type="button"
+              onClick={() => setViewMode('EXECUTIVE')}
+              style={{
+                background: 'linear-gradient(135deg, #071426, #0f2747)',
+                color: '#f3e5c0',
+                border: '1px solid rgba(200, 155, 60, 0.5)',
+                borderRadius: 9,
+                padding: '8px 14px',
+                fontSize: 12,
+                fontWeight: 800,
+                cursor: 'pointer',
+              }}
+            >
+              ✦ Command Center BI
+            </button>
+          )}
+          <button className="ghost" onClick={reload}>
+            Refresh Metrics
+          </button>
+        </div>
       </div>
 
       {/* Primary KPI Grid */}
