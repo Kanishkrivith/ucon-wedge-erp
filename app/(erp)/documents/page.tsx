@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useRef } from 'react';
 import {
   MASTER_CATEGORY_GROUPS,
   ERP_DESTINATION_MODULES,
@@ -83,6 +83,30 @@ export default function DocumentsPage() {
   const [activePage, setActivePage] = useState(1);
   const [message, setMessage] = useState('');
 
+  // Folder & Multi-PDF Bulk Upload state
+  const [queuedFiles, setQueuedFiles] = useState<File[]>([]);
+  const [queuedFolderName, setQueuedFolderName] = useState<string>('');
+  const [dragActive, setDragActive] = useState<boolean>(false);
+  const [batchProgress, setBatchProgress] = useState<{
+    active: boolean;
+    total: number;
+    done: number;
+    uploaded: number;
+    skipped: number;
+    failed: number;
+    currentFile: string;
+    logs: { name: string; status: 'OK' | 'DUP' | 'ERR'; detail: string }[];
+  }>({ active: false, total: 0, done: 0, uploaded: 0, skipped: 0, failed: 0, currentFile: '', logs: [] });
+
+  // Explorer layout state (Left Entity Icons + Right Nested List-Within-List / Card Grid)
+  const [activeEntity, setActiveEntity] = useState<string>('ALL');
+  const [explorerLayout, setExplorerLayout] = useState<'NESTED' | 'CARDS'>('NESTED');
+  const [expandedVendors, setExpandedVendors] = useState<Record<string, boolean>>({});
+
+  const folderInputRef = useRef<HTMLInputElement>(null);
+  const multiFileInputRef = useRef<HTMLInputElement>(null);
+  const viewerRef = useRef<HTMLElement>(null);
+
   async function load() {
     setLoading(true);
     try {
@@ -152,6 +176,9 @@ export default function DocumentsPage() {
     setImageRotation(0);
     setLineFilter('');
     setSelectedLineId(null);
+    setTimeout(() => {
+      viewerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 120);
     try {
       const res = await fetch(`/api/documents?id=${d.id}`);
       const data = await res.json();
@@ -374,64 +401,117 @@ export default function DocumentsPage() {
     }
   }
 
-  async function handleUpload(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const form = e.currentTarget;
-    const fileInput = form.elements.namedItem('file') as HTMLInputElement | null;
+  function isSupportedDocFile(f: File): boolean {
+    const name = (f.name || '').toLowerCase();
+    if (!name || name.startsWith('~$') || name.startsWith('.')) return false;
+    return /\.(pdf|png|jpe?g|webp|bmp|xlsx|xls)$/i.test(name);
+  }
 
-    const file = fileInput?.files?.[0];
-    if (!file) return;
+  function handleSelectFiles(fileList: FileList | File[] | null, fromFolder = false) {
+    if (!fileList || fileList.length === 0) return;
+    const arr = Array.from(fileList).filter(isSupportedDocFile);
+    if (arr.length === 0) {
+      setMessage('Upload error: No supported PDF, Image, or Excel files found in selection.');
+      return;
+    }
+    let folderLabel = fromFolder ? 'Uploaded Folder' : 'Direct Upload';
+    const firstRel = (arr[0] as any).webkitRelativePath as string | undefined;
+    if (firstRel && firstRel.includes('/')) {
+      folderLabel = firstRel.split('/')[0];
+    }
+    setQueuedFiles(arr);
+    setQueuedFolderName(folderLabel);
+    setBatchProgress({ active: false, total: arr.length, done: 0, uploaded: 0, skipped: 0, failed: 0, currentFile: '', logs: [] });
+    setMessage('');
+  }
 
+  async function handleBatchUpload() {
+    if (queuedFiles.length === 0 || uploading) return;
     setUploading(true);
     setMessage('');
-    try {
-      const fd = new FormData();
-      fd.append('file', file);
-      fd.append('sourceFolder', 'Direct Upload');
-      fd.append('batchCode', '');
 
-      const res = await fetch('/api/documents', {
-        method: 'POST',
-        body: fd,
-      });
-      let data: any = {};
-      const contentType = res.headers.get('content-type') || '';
-      if (contentType.includes('application/json')) {
-        data = await res.json();
-      } else {
-        const text = await res.text();
-        data = { error: text || `Server returned status ${res.status}` };
-      }
-      if (!res.ok) {
-        setMessage(`Upload error: ${data.error || 'Failed to upload'}`);
-      } else {
-        form.reset();
-        await load();
-        if (data.needsScan) {
-          setMessage('⚡ Document safely stored in vault! Running AI Vision extraction in background...');
-          if (data.documentId) {
+    const total = queuedFiles.length;
+    let done = 0;
+    let uploaded = 0;
+    let skipped = 0;
+    let failed = 0;
+    const logs: { name: string; status: 'OK' | 'DUP' | 'ERR'; detail: string }[] = [];
+
+    setBatchProgress({ active: true, total, done: 0, uploaded: 0, skipped: 0, failed: 0, currentFile: queuedFiles[0].name, logs: [] });
+
+    const uploadSingle = async (file: File) => {
+      const rel = ((file as any).webkitRelativePath as string) || '';
+      const subFolder = rel.includes('/') ? rel.split('/').slice(0, -1).join('/') : queuedFolderName || 'Direct Upload';
+      try {
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('sourceFolder', subFolder);
+        fd.append('batchCode', queuedFolderName || '');
+
+        const res = await fetch('/api/documents', { method: 'POST', body: fd });
+        let data: any = {};
+        const ct = res.headers.get('content-type') || '';
+        if (ct.includes('application/json')) data = await res.json();
+        else data = { error: (await res.text()) || `HTTP ${res.status}` };
+
+        if (res.status === 409) {
+          skipped += 1;
+          logs.unshift({ name: file.name, status: 'DUP', detail: 'Already in vault (skipped duplicate)' });
+        } else if (!res.ok) {
+          failed += 1;
+          logs.unshift({ name: file.name, status: 'ERR', detail: data.error || `HTTP ${res.status}` });
+        } else {
+          uploaded += 1;
+          logs.unshift({ name: file.name, status: 'OK', detail: data.needsScan ? 'Stored · Running AI OCR' : 'Ingested & OCR Extracted' });
+          if (data.needsScan && data.documentId) {
             fetch('/api/documents', {
               method: 'PATCH',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ id: data.documentId, action: 'reprocess' }),
-            })
-              .then(async (reRes) => {
-                if (reRes.ok) {
-                  setMessage('Document ingested and canonical OCR extractions completed successfully.');
-                  await load();
-                }
-              })
-              .catch(() => {});
+            }).catch(() => {});
           }
-        } else {
-          setMessage('Document ingested and canonical OCR extractions completed successfully.');
         }
+      } catch (err: any) {
+        failed += 1;
+        logs.unshift({ name: file.name, status: 'ERR', detail: err?.message || 'Network error' });
+      } finally {
+        done += 1;
+        setBatchProgress({
+          active: done < total,
+          total,
+          done,
+          uploaded,
+          skipped,
+          failed,
+          currentFile: done < total ? queuedFiles[Math.min(done, total - 1)].name : 'Completed',
+          logs: logs.slice(0, 40),
+        });
       }
-    } catch (err: any) {
-      setMessage(`Upload error: ${err.message}`);
-    } finally {
-      setUploading(false);
-    }
+    };
+
+    // Process 2 files concurrently for fast, reliable ingestion on serverless
+    const queue = [...queuedFiles];
+    const workers = [0, 1].map(async () => {
+      while (queue.length > 0) {
+        const nextFile = queue.shift();
+        if (nextFile) await uploadSingle(nextFile);
+      }
+    });
+    await Promise.all(workers);
+
+    setUploading(false);
+    setQueuedFiles([]);
+    if (folderInputRef.current) folderInputRef.current.value = '';
+    if (multiFileInputRef.current) multiFileInputRef.current.value = '';
+    setMessage(
+      `Folder upload complete (${queuedFolderName}): ${uploaded} uploaded, ${skipped} duplicates skipped${failed > 0 ? `, ${failed} failed` : ''}.`
+    );
+    await load();
+  }
+
+  async function handleUpload(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    await handleBatchUpload();
   }
 
   async function handleControlledERPPost() {
@@ -572,14 +652,157 @@ export default function DocumentsPage() {
     }
   }
 
-  const filteredRows = q
-    ? rows.filter(
-        (r) =>
-          (r.original_filename || '').toLowerCase().includes(q.toLowerCase()) ||
-          (r.vendor_name || '').toLowerCase().includes(q.toLowerCase()) ||
-          (r.document_number || '').toLowerCase().includes(q.toLowerCase())
-      )
-    : rows;
+  // Classify every document into clean visual Entity Icon categories for the Left Explorer Pane
+  const getDocEntityKeys = (r: any): string[] => {
+    const keys: string[] = ['ALL'];
+    const dt = String(r.document_type || '').toUpperCase();
+    const cls = String(r.classification_code || '').toUpperCase();
+    const dest = String(r.destination_module || '').toUpperCase();
+    const fn = String(r.original_filename || '').toUpperCase();
+    const vend = String(r.vendor_name || '').toUpperCase();
+    const combined = `${dt} ${cls} ${dest} ${fn} ${vend}`;
+
+    if (r.status === 'PENDING_REVIEW' || r.status === 'DRAFT') keys.push('PENDING');
+    if (dt === 'PO' || cls.includes('PURCHASE ORDER')) keys.push('PO');
+    if (dt === 'DC' || cls.includes('CHALLAN') || cls.includes('DC')) keys.push('DC');
+    if (dt === 'INVOICE' || cls.includes('INVOICE')) keys.push('TAX_INVOICE');
+    if (
+      dt === 'MACHINE_INVOICE' ||
+      dt === 'CAPEX' ||
+      dest.includes('CAPEX') ||
+      dest.includes('MACHINE') ||
+      cls.includes('MACHINE') ||
+      fn.includes('MACHINE') ||
+      fn.includes('COMPRESSOR') ||
+      fn.includes('GRINDER')
+    ) {
+      keys.push('MACHINES_CAPEX');
+    }
+    if (combined.includes('HEAT') || combined.includes('TECH-MAT') || combined.includes('TECHMAT') || combined.includes('UNITHERM')) {
+      keys.push('HEAT_TREATMENT');
+    }
+    if (
+      combined.includes('STEEL') ||
+      combined.includes('20MNCR5') ||
+      combined.includes('NG SALES') ||
+      combined.includes('SRINIVASA') ||
+      combined.includes('THIRUPATH') ||
+      combined.includes('MATERIAL POINT') ||
+      combined.includes('RAW MATERIAL')
+    ) {
+      keys.push('RAW_STEEL');
+    }
+    if (
+      combined.includes('MURUGAN') ||
+      combined.includes('EVERBRIGHT') ||
+      combined.includes('TOOKER') ||
+      combined.includes('MSN') ||
+      combined.includes('PREMA') ||
+      combined.includes('DSM') ||
+      combined.includes('CNC') ||
+      combined.includes('CUTTING')
+    ) {
+      keys.push('CNC_CUTTING');
+    }
+    if (
+      dt === 'TOOL_INVOICE' ||
+      combined.includes('TOOL') ||
+      combined.includes('TAP') ||
+      combined.includes('SLIT') ||
+      combined.includes('CUTTER') ||
+      combined.includes('SPRING') ||
+      combined.includes('COOLANT') ||
+      combined.includes('INSERT')
+    ) {
+      keys.push('TOOLS_SPRINGS');
+    }
+    if (dt === 'MTC' || dt === 'TEST_REPORT' || combined.includes('MTC') || combined.includes('TEST') || combined.includes('CALIBRATION')) {
+      keys.push('QUALITY_MTC');
+    }
+    if (r.source_folder && r.source_folder !== 'Direct Upload') {
+      keys.push(`FOLDER:${r.source_folder}`);
+    }
+    return keys;
+  };
+
+  const entityDefs = useMemo(() => {
+    const counts: Record<string, number> = {};
+    const folderNames = new Set<string>();
+    for (const r of rows) {
+      for (const k of getDocEntityKeys(r)) {
+        counts[k] = (counts[k] || 0) + 1;
+        if (k.startsWith('FOLDER:')) folderNames.add(k.slice(7));
+      }
+    }
+    const base = [
+      { key: 'ALL', icon: '🗂️', label: 'All Documents', color: '#0b2345', bg: '#eff6ff', count: counts['ALL'] || 0 },
+      { key: 'PENDING', icon: '⏳', label: 'Pending Review', color: '#b45309', bg: '#fffbeb', count: counts['PENDING'] || 0 },
+      { key: 'TAX_INVOICE', icon: '🧾', label: 'Tax Invoices', color: '#1d4ed8', bg: '#eff6ff', count: counts['TAX_INVOICE'] || 0 },
+      { key: 'PO', icon: '📋', label: 'Purchase Orders (PO)', color: '#0f766e', bg: '#f0fdfa', count: counts['PO'] || 0 },
+      { key: 'DC', icon: '🚚', label: 'Delivery Challans (DC)', color: '#0369a1', bg: '#f0f9ff', count: counts['DC'] || 0 },
+      { key: 'MACHINES_CAPEX', icon: '🏭', label: 'Machines & CAPEX', color: '#15803d', bg: '#f0fdf4', count: counts['MACHINES_CAPEX'] || 0 },
+      { key: 'RAW_STEEL', icon: '🧱', label: 'Raw Steel (20MnCr5)', color: '#334155', bg: '#f1f5f9', count: counts['RAW_STEEL'] || 0 },
+      { key: 'CNC_CUTTING', icon: '⚙️', label: 'CNC & Rod Cutting', color: '#4338ca', bg: '#eef2ff', count: counts['CNC_CUTTING'] || 0 },
+      { key: 'HEAT_TREATMENT', icon: '🔥', label: 'Heat Treatment', color: '#c2410c', bg: '#fff7ed', count: counts['HEAT_TREATMENT'] || 0 },
+      { key: 'TOOLS_SPRINGS', icon: '🔧', label: 'Tools, Taps & Springs', color: '#7c3aed', bg: '#f5f3ff', count: counts['TOOLS_SPRINGS'] || 0 },
+      { key: 'QUALITY_MTC', icon: '🧪', label: 'MTC & Test Reports', color: '#be185d', bg: '#fdf2f8', count: counts['QUALITY_MTC'] || 0 },
+    ];
+    const folders = Array.from(folderNames)
+      .sort()
+      .map((fname) => ({
+        key: `FOLDER:${fname}`,
+        icon: '📁',
+        label: fname,
+        color: '#0f766e',
+        bg: '#f0fdfa',
+        count: counts[`FOLDER:${fname}`] || 0,
+      }));
+    return { base, folders };
+  }, [rows]);
+
+  const filteredRows = useMemo(() => {
+    const query = q.trim().toLowerCase();
+    return rows.filter((r) => {
+      if (activeEntity !== 'ALL') {
+        const keys = getDocEntityKeys(r);
+        if (!keys.includes(activeEntity)) return false;
+      }
+      if (!query) return true;
+      return (
+        (r.original_filename || '').toLowerCase().includes(query) ||
+        (r.vendor_name || '').toLowerCase().includes(query) ||
+        (r.document_number || '').toLowerCase().includes(query) ||
+        (r.classification_code || '').toLowerCase().includes(query) ||
+        (r.source_folder || '').toLowerCase().includes(query)
+      );
+    });
+  }, [rows, activeEntity, q]);
+
+  // Nested List-Within-a-List grouping by Vendor / Party
+  const groupedByVendor = useMemo(() => {
+    const map = new Map<string, { vendor: string; docs: any[]; verifiedCount: number; pendingCount: number }>();
+    for (const r of filteredRows) {
+      const vName = (r.vendor_name || 'Unassigned / General Documents').trim();
+      if (!map.has(vName)) {
+        map.set(vName, { vendor: vName, docs: [], verifiedCount: 0, pendingCount: 0 });
+      }
+      const g = map.get(vName)!;
+      g.docs.push(r);
+      if (r.status === 'VERIFIED') g.verifiedCount += 1;
+      else g.pendingCount += 1;
+    }
+    return Array.from(map.values()).sort((a, b) => b.docs.length - a.docs.length);
+  }, [filteredRows]);
+
+  const toggleVendorGroup = (vendorName: string) => {
+    setExpandedVendors((prev) => ({ ...prev, [vendorName]: !prev[vendorName] }));
+  };
+
+  const expandOrCollapseAll = (expand: boolean) => {
+    const next: Record<string, boolean> = {};
+    for (const g of groupedByVendor) next[g.vendor] = expand;
+    setExpandedVendors(next);
+  };
 
   // Filtered fields based on active tab
   const displayedFields = useMemo(() => {
@@ -704,149 +927,613 @@ export default function DocumentsPage() {
         </div>
       </div>
 
-      {/* Ingestion & Queue Grid */}
-      <div className="two-col" style={{ gap: 20 }}>
-        {/* Upload Form */}
-        <form className="form-card" onSubmit={handleUpload}>
-          <div className="eyebrow">HISTORICAL INGESTION VAULT</div>
-          <h3 style={{ margin: '4px 0 14px', fontSize: 16, color: 'var(--navy)' }}>Ingest Original Document / Bill</h3>
+      {/* Compact Folder & Multi-PDF Upload Studio (Zero Vertical Stretching!) */}
+      <section
+        className="panel"
+        onDragOver={(e) => {
+          e.preventDefault();
+          setDragActive(true);
+        }}
+        onDragLeave={() => setDragActive(false)}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDragActive(false);
+          handleSelectFiles(e.dataTransfer.files, false);
+        }}
+        style={{
+          marginBottom: 18,
+          border: dragActive ? '2px dashed #1d4ed8' : '1.5px solid #bfdbfe',
+          background: dragActive ? '#eff6ff' : 'linear-gradient(180deg, #ffffff 0%, #f8fbff 100%)',
+          padding: '16px 18px',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+          <div>
+            <div className="eyebrow" style={{ color: '#1d4ed8' }}>BULK FOLDER &amp; MULTI-PDF DOCUMENT INGESTION</div>
+            <h2 style={{ margin: '2px 0 0', fontSize: 16, color: 'var(--navy)' }}>
+              Upload Entire Folder or Multiple PDFs / Images / Excel Sheets
+            </h2>
+            <small className="muted">
+              Select a local folder to automatically queue every PDF &amp; image inside it. SHA-256 deduplication skips duplicates automatically &amp; Gemini 3 extracts canonical fields.
+            </small>
+          </div>
 
-          <label style={{ fontSize: 12, fontWeight: 650, color: 'var(--navy)' }}>
-            SELECT INVOICE / BILL (PDF, IMAGE, OR EXCEL .XLSX / .XLS) *
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            {/* Hidden Folder Input */}
             <input
-              name="file"
+              ref={folderInputRef}
               type="file"
-              accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,application/pdf,image/*"
-              capture="environment"
-              required
-              style={{ marginTop: 4, fontSize: 12 }}
+              multiple
+              {...({ webkitdirectory: '', directory: '' } as any)}
+              onChange={(e) => handleSelectFiles(e.target.files, true)}
+              style={{ display: 'none' }}
             />
-          </label>
-
-          <div style={{ fontSize: 11, color: 'var(--muted)', background: '#f8fafc', padding: 10, borderRadius: 6, border: '1px solid #e2e8f0' }}>
-            🛡️ <b>Immutable Evidence Guarantee:</b> File SHA-256 fingerprint generated upon ingestion. Duplicate files are prevented automatically. Supports scanned PDF, camera photos, and Excel spreadsheets (.xlsx, .xls).
-          </div>
-
-          <button className="primary" type="submit" disabled={uploading} style={{ width: '100%', marginTop: 8 }}>
-            {uploading ? 'Processing OCR & Extracting…' : 'Ingest & Extract Canonical Fields'}
-          </button>
-        </form>
-
-        {/* Document Review Queue Table */}
-        <section className="panel">
-          <div className="panel-head" style={{ marginBottom: 10 }}>
-            <div>
-              <h2 style={{ fontSize: 16, fontWeight: 800, margin: 0 }}>Document Review Queue</h2>
-              <small className="muted">Click any document for side-by-side human review &amp; posting</small>
-            </div>
-          </div>
-
-          <div className="toolbar" style={{ marginBottom: 12 }}>
+            {/* Hidden Multi-File Input */}
             <input
-              placeholder="Search filename, vendor, or invoice number..."
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              style={{ fontSize: 12 }}
+              ref={multiFileInputRef}
+              type="file"
+              multiple
+              accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.xls,application/pdf,image/*"
+              onChange={(e) => handleSelectFiles(e.target.files, false)}
+              style={{ display: 'none' }}
             />
-          </div>
 
-          {loading ? (
-            <div className="empty">Loading document queue…</div>
-          ) : (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>DOCUMENT</th>
-                    <th>CLASSIFICATION</th>
-                    <th>DESTINATION</th>
-                    <th>CONFIDENCE</th>
-                    <th>STATUS</th>
-                    <th style={{ width: 45, textAlign: 'center' }}>ACTION</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredRows.length ? (
-                    filteredRows.map((d) => (
-                      <tr
-                        key={d.id}
-                        onClick={() => openDoc(d)}
-                        style={{ cursor: 'pointer', background: selected?.id === d.id ? '#edf4ff' : undefined }}
-                      >
-                        <td>
-                          <b>{d.original_filename}</b>
-                          <div style={{ fontSize: 10, color: 'var(--muted)' }}>
-                            {d.document_date ? new Date(d.document_date).toLocaleDateString('en-GB') : 'Date pending'} · {d.vendor_name || 'Vendor pending'}
-                          </div>
-                        </td>
-                        <td style={{ fontSize: 11 }}>{d.classification_code || d.document_type}</td>
-                        <td style={{ fontSize: 11 }}>{d.destination_module || 'Pending'}</td>
-                        <td>
-                          <span className={`badge ${Number(d.ai_confidence) >= 0.85 ? 'green' : 'amber'}`}>
-                            {d.ai_confidence ? `${(Number(d.ai_confidence) * 100).toFixed(0)}%` : '—'}
-                          </span>
-                        </td>
-                        <td>
-                          <span className={`badge ${d.status === 'VERIFIED' ? 'green' : d.status === 'REJECTED' ? 'red' : 'amber'}`}>
-                            {d.status}
-                          </span>
-                        </td>
-                        <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>
-                          <a
-                            href={`/api/documents/export?id=${d.id}`}
-                            download
-                            onClick={(e) => e.stopPropagation()}
-                            style={{
-                              display: 'inline-block',
-                              padding: '3px 8px',
-                              fontSize: 11,
-                              marginRight: 4,
-                              background: '#ecfdf5',
-                              color: '#047857',
-                              borderRadius: 4,
-                              border: '1px solid #a7f3d0',
-                              textDecoration: 'none',
-                            }}
-                            title="Download Single Excel (.xlsx) with Canonical Fields & Lines"
-                          >
-                            📊
-                          </a>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleDeleteDocument(d);
-                            }}
-                            className="danger"
-                            style={{ padding: '3px 8px', fontSize: 11, minWidth: 'auto', background: '#fee2e2', color: '#b91c1c', borderColor: '#fca5a5' }}
-                            title="Delete document"
-                          >
-                            🗑️
-                          </button>
-                        </td>
-                      </tr>
-                    ))
-                  ) : (
-                    <tr>
-                      <td colSpan={6}><div className="empty">No documents found.</div></td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+            <button
+              type="button"
+              className="primary"
+              disabled={uploading}
+              onClick={() => folderInputRef.current?.click()}
+              style={{ padding: '9px 16px', borderRadius: 8, background: '#0b2345' }}
+            >
+              📁 Select Entire Folder
+            </button>
+
+            <button
+              type="button"
+              className="ghost"
+              disabled={uploading}
+              onClick={() => multiFileInputRef.current?.click()}
+              style={{ padding: '9px 14px', borderRadius: 8, fontWeight: 750, borderColor: '#93c5fd', color: '#1d4ed8', background: '#ffffff' }}
+            >
+              📄 Select PDFs / Files
+            </button>
+          </div>
+        </div>
+
+        {/* Queued Folder Preview & 1-Click Upload Trigger */}
+        {queuedFiles.length > 0 && (
+          <div style={{ marginTop: 12, padding: 12, background: '#ffffff', borderRadius: 10, border: '1.5px solid #3b82f6' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+              <div>
+                <b style={{ fontSize: 13, color: '#0b2345' }}>
+                  📁 {queuedFolderName} — {queuedFiles.length} {queuedFiles.length === 1 ? 'Document' : 'Documents'} Ready
+                </b>
+                <div style={{ fontSize: 11, color: '#475569', marginTop: 2 }}>
+                  PDFs: <b>{queuedFiles.filter((f) => f.name.toLowerCase().endsWith('.pdf')).length}</b> ·
+                  Images: <b>{queuedFiles.filter((f) => /\.(png|jpe?g|webp|bmp)$/i.test(f.name)).length}</b> ·
+                  Excel: <b>{queuedFiles.filter((f) => /\.xlsx?$/i.test(f.name)).length}</b>
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={uploading}
+                  onClick={handleBatchUpload}
+                  style={{ background: '#16a34a', borderColor: '#16a34a', padding: '9px 18px', borderRadius: 8 }}
+                >
+                  {uploading
+                    ? `Uploading ${batchProgress.done}/${batchProgress.total}…`
+                    : `⬆ Upload All ${queuedFiles.length} Files & Run AI OCR`}
+                </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  disabled={uploading}
+                  onClick={() => {
+                    setQueuedFiles([]);
+                    if (folderInputRef.current) folderInputRef.current.value = '';
+                    if (multiFileInputRef.current) multiFileInputRef.current.value = '';
+                  }}
+                >
+                  Clear
+                </button>
+              </div>
             </div>
-          )}
-        </section>
-      </div>
+
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10, maxHeight: 82, overflowY: 'auto' }}>
+              {queuedFiles.slice(0, 30).map((f, i) => (
+                <span
+                  key={`${f.name}-${i}`}
+                  style={{ fontSize: 10.5, padding: '3px 8px', background: '#f1f5f9', borderRadius: 6, color: '#334155', fontWeight: 600 }}
+                >
+                  {f.name.toLowerCase().endsWith('.pdf') ? '📄' : '🖼️'} {f.name}
+                </span>
+              ))}
+              {queuedFiles.length > 30 && (
+                <span style={{ fontSize: 10.5, padding: '3px 8px', background: '#dbeafe', borderRadius: 6, color: '#1e40af', fontWeight: 750 }}>
+                  +{queuedFiles.length - 30} more files
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Live Folder Upload Progress Bar & Per-File Status */}
+        {(batchProgress.active || batchProgress.logs.length > 0) && (
+          <div style={{ marginTop: 12, padding: 12, background: '#f8fafc', borderRadius: 10, border: '1px solid #cbd5e1' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12, fontWeight: 750, marginBottom: 6 }}>
+              <span>
+                {batchProgress.active
+                  ? `⚡ Uploading ${batchProgress.done} / ${batchProgress.total}: ${batchProgress.currentFile}`
+                  : `✅ Batch Complete (${batchProgress.done} / ${batchProgress.total})`}
+              </span>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <span className="badge green">Uploaded: {batchProgress.uploaded}</span>
+                <span className="badge amber">Duplicates Skipped: {batchProgress.skipped}</span>
+                {batchProgress.failed > 0 && <span className="badge red">Failed: {batchProgress.failed}</span>}
+              </div>
+            </div>
+            <div style={{ height: 8, background: '#e2e8f0', borderRadius: 99, overflow: 'hidden', marginBottom: 8 }}>
+              <div
+                style={{
+                  width: `${batchProgress.total > 0 ? Math.round((batchProgress.done / batchProgress.total) * 100) : 0}%`,
+                  height: '100%',
+                  background: '#16a34a',
+                  transition: 'width 0.2s ease',
+                }}
+              />
+            </div>
+            <div style={{ maxHeight: 96, overflowY: 'auto', display: 'grid', gap: 4, fontSize: 11 }}>
+              {batchProgress.logs.slice(0, 15).map((lg, i) => (
+                <div key={i} style={{ display: 'flex', justifyContent: 'space-between', color: lg.status === 'ERR' ? '#b91c1c' : lg.status === 'DUP' ? '#b45309' : '#166534' }}>
+                  <span>
+                    {lg.status === 'OK' ? '✅' : lg.status === 'DUP' ? '⏭' : '❌'} <b>{lg.name}</b>
+                  </span>
+                  <span>{lg.detail}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
 
       {message && (
-        <div className={message.startsWith('Error') || message.startsWith('Upload error') ? 'error-box' : 'notice'} style={{ marginTop: 16 }}>
+        <div className={message.startsWith('Error') || message.startsWith('Upload error') ? 'error-box' : 'notice'} style={{ marginBottom: 16 }}>
           {message}
         </div>
       )}
 
-      {/* Side-by-Side Review & Verification Workspace */}
+      {/* NEW 2-PANE MODERN DOCUMENT EXPLORER: Left Entity Icons + Right Nested List-Within-List / Card Layout */}
+      <section
+        className="panel"
+        style={{
+          padding: 0,
+          overflow: 'hidden',
+          border: '1.5px solid #cbd5e1',
+          display: 'grid',
+          gridTemplateColumns: 'minmax(230px, 275px) minmax(0, 1fr)',
+          minHeight: 540,
+          maxHeight: 680,
+        }}
+      >
+        {/* LEFT PANE: Visual Entity Icon Directory */}
+        <aside
+          style={{
+            background: '#f8fafc',
+            borderRight: '1.5px solid #e2e8f0',
+            padding: 12,
+            overflowY: 'auto',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+          }}
+        >
+          <div style={{ fontSize: 10, fontWeight: 850, letterSpacing: '1px', color: '#64748b', padding: '4px 8px 6px', textTransform: 'uppercase' }}>
+            DOCUMENT ENTITIES
+          </div>
+
+          {entityDefs.base.map((ent) => {
+            const isActive = activeEntity === ent.key;
+            return (
+              <button
+                key={ent.key}
+                type="button"
+                onClick={() => setActiveEntity(ent.key)}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                  padding: '9px 10px',
+                  borderRadius: 9,
+                  border: isActive ? '1.5px solid #0b2345' : '1px solid transparent',
+                  background: isActive ? '#0b2345' : 'transparent',
+                  color: isActive ? '#ffffff' : '#0f172a',
+                  textAlign: 'left',
+                  fontWeight: isActive ? 800 : 650,
+                  fontSize: 12.5,
+                  transition: 'all 0.12s ease',
+                }}
+              >
+                <span style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
+                  <span
+                    style={{
+                      width: 28,
+                      height: 28,
+                      borderRadius: 7,
+                      background: isActive ? 'rgba(255,255,255,0.16)' : ent.bg,
+                      display: 'grid',
+                      placeItems: 'center',
+                      fontSize: 14,
+                      flexShrink: 0,
+                    }}
+                  >
+                    {ent.icon}
+                  </span>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ent.label}</span>
+                </span>
+                <span
+                  style={{
+                    fontSize: 11,
+                    fontWeight: 800,
+                    padding: '2px 7px',
+                    borderRadius: 99,
+                    background: isActive ? 'rgba(255,255,255,0.2)' : '#e2e8f0',
+                    color: isActive ? '#ffffff' : '#334155',
+                    flexShrink: 0,
+                  }}
+                >
+                  {ent.count}
+                </span>
+              </button>
+            );
+          })}
+
+          {entityDefs.folders.length > 0 && (
+            <>
+              <div style={{ fontSize: 10, fontWeight: 850, letterSpacing: '1px', color: '#64748b', padding: '12px 8px 6px', textTransform: 'uppercase', borderTop: '1px solid #e2e8f0', marginTop: 8 }}>
+                UPLOADED FOLDERS ({entityDefs.folders.length})
+              </div>
+              {entityDefs.folders.map((fld) => {
+                const isActive = activeEntity === fld.key;
+                return (
+                  <button
+                    key={fld.key}
+                    type="button"
+                    onClick={() => setActiveEntity(fld.key)}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      border: isActive ? '1.5px solid #0f766e' : '1px solid transparent',
+                      background: isActive ? '#0f766e' : 'transparent',
+                      color: isActive ? '#ffffff' : '#1e293b',
+                      textAlign: 'left',
+                      fontWeight: 700,
+                      fontSize: 12,
+                    }}
+                  >
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                      <span>📁</span>
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fld.label}</span>
+                    </span>
+                    <span style={{ fontSize: 10.5, fontWeight: 800, opacity: 0.85 }}>{fld.count}</span>
+                  </button>
+                );
+              })}
+            </>
+          )}
+        </aside>
+
+        {/* RIGHT PANE: Nested List-Within-a-List (Vendor Groups -> Documents) OR Card Pattern */}
+        <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, overflow: 'hidden', background: '#ffffff' }}>
+          {/* Right Pane Toolbar */}
+          <div
+            style={{
+              padding: '12px 16px',
+              borderBottom: '1px solid #e2e8f0',
+              background: '#ffffff',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 10,
+              flexShrink: 0,
+            }}
+          >
+            <div style={{ flex: 1, minWidth: 210 }}>
+              <input
+                placeholder={`Search within ${filteredRows.length} documents (filename, vendor, invoice #)...`}
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                style={{
+                  width: '100%',
+                  padding: '8px 12px',
+                  borderRadius: 8,
+                  border: '1px solid #cbd5e1',
+                  fontSize: 12.5,
+                  background: '#f8fafc',
+                  outline: 'none',
+                }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+              {explorerLayout === 'NESTED' && (
+                <>
+                  <button
+                    type="button"
+                    className="ghost"
+                    style={{ fontSize: 11, padding: '6px 10px' }}
+                    onClick={() => expandOrCollapseAll(true)}
+                  >
+                    Expand All
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost"
+                    style={{ fontSize: 11, padding: '6px 10px' }}
+                    onClick={() => expandOrCollapseAll(false)}
+                  >
+                    Collapse All
+                  </button>
+                </>
+              )}
+              <div style={{ display: 'inline-flex', border: '1px solid #cbd5e1', borderRadius: 8, overflow: 'hidden' }}>
+                <button
+                  type="button"
+                  onClick={() => setExplorerLayout('NESTED')}
+                  style={{
+                    border: 'none',
+                    padding: '6px 11px',
+                    fontSize: 11.5,
+                    fontWeight: 750,
+                    background: explorerLayout === 'NESTED' ? '#0b2345' : '#ffffff',
+                    color: explorerLayout === 'NESTED' ? '#ffffff' : '#334155',
+                  }}
+                >
+                  ☰ Nested List
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExplorerLayout('CARDS')}
+                  style={{
+                    border: 'none',
+                    borderLeft: '1px solid #cbd5e1',
+                    padding: '6px 11px',
+                    fontSize: 11.5,
+                    fontWeight: 750,
+                    background: explorerLayout === 'CARDS' ? '#0b2345' : '#ffffff',
+                    color: explorerLayout === 'CARDS' ? '#ffffff' : '#334155',
+                  }}
+                >
+                  ⊞ Cards
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Right Pane Scrollable Content */}
+          <div style={{ flex: 1, overflowY: 'auto', padding: 14 }}>
+            {loading ? (
+              <div className="empty">Loading document explorer…</div>
+            ) : filteredRows.length === 0 ? (
+              <div className="empty">No documents match this entity or search filter.</div>
+            ) : explorerLayout === 'NESTED' ? (
+              /* NESTED LIST-WITHIN-A-LIST: Vendor / Party Outer List -> Click to Expand Inner Document List */
+              <div style={{ display: 'grid', gap: 8 }}>
+                {groupedByVendor.map((group) => {
+                  const isExpanded = Boolean(expandedVendors[group.vendor]) || groupedByVendor.length <= 2 || Boolean(q.trim());
+                  return (
+                    <div
+                      key={group.vendor}
+                      style={{
+                        border: isExpanded ? '1.5px solid #93c5fd' : '1px solid #e2e8f0',
+                        borderRadius: 10,
+                        overflow: 'hidden',
+                        background: '#ffffff',
+                      }}
+                    >
+                      {/* Level 1: Vendor / Party Folder Header */}
+                      <button
+                        type="button"
+                        onClick={() => toggleVendorGroup(group.vendor)}
+                        style={{
+                          width: '100%',
+                          border: 'none',
+                          background: isExpanded ? '#eff6ff' : '#f8fafc',
+                          padding: '11px 14px',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 10,
+                          textAlign: 'left',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                          <span style={{ fontSize: 12, fontWeight: 900, color: '#1d4ed8', width: 14 }}>
+                            {isExpanded ? '▾' : '▸'}
+                          </span>
+                          <span style={{ fontSize: 16 }}>🏢</span>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontSize: 13, fontWeight: 800, color: '#0b2345', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {group.vendor}
+                            </div>
+                            <div style={{ fontSize: 10.5, color: '#64748b' }}>
+                              Click to {isExpanded ? 'collapse' : 'expand'} {group.docs.length} {group.docs.length === 1 ? 'document' : 'documents'}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexShrink: 0 }}>
+                          <span className="badge green" style={{ fontSize: 10.5 }}>{group.verifiedCount} Verified</span>
+                          {group.pendingCount > 0 && (
+                            <span className="badge amber" style={{ fontSize: 10.5 }}>{group.pendingCount} Pending</span>
+                          )}
+                          <span
+                            style={{
+                              fontSize: 11.5,
+                              fontWeight: 850,
+                              background: '#0b2345',
+                              color: '#ffffff',
+                              padding: '3px 9px',
+                              borderRadius: 99,
+                            }}
+                          >
+                            {group.docs.length}
+                          </span>
+                        </div>
+                      </button>
+
+                      {/* Level 2: Inner Nested Document List */}
+                      {isExpanded && (
+                        <div style={{ borderTop: '1px solid #dbeafe' }}>
+                          {group.docs.map((d, idx) => {
+                            const isSel = selected?.id === d.id;
+                            const isImg = /\.(png|jpe?g|webp|bmp)$/i.test(d.original_filename || '');
+                            const isXls = /\.xlsx?$/i.test(d.original_filename || '');
+                            return (
+                              <div
+                                key={d.id}
+                                onClick={() => openDoc(d)}
+                                style={{
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  gap: 10,
+                                  padding: '9px 14px 9px 36px',
+                                  borderTop: idx > 0 ? '1px solid #f1f5f9' : 'none',
+                                  cursor: 'pointer',
+                                  background: isSel ? '#dbeafe' : '#ffffff',
+                                  transition: 'background 0.12s ease',
+                                }}
+                              >
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
+                                  <span style={{ fontSize: 15, flexShrink: 0 }}>{isXls ? '📊' : isImg ? '🖼️' : '📄'}</span>
+                                  <div style={{ minWidth: 0 }}>
+                                    <div style={{ fontSize: 12.5, fontWeight: 750, color: '#0f172a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                      {d.original_filename}
+                                    </div>
+                                    <div style={{ fontSize: 10.5, color: '#64748b' }}>
+                                      {d.document_date ? new Date(d.document_date).toLocaleDateString('en-GB') : 'Date pending'} ·{' '}
+                                      <b>{d.classification_code || d.document_type}</b>
+                                      {d.document_number ? ` · #${d.document_number}` : ''}
+                                      {d.source_folder && d.source_folder !== 'Direct Upload' ? ` · 📁 ${d.source_folder}` : ''}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                                  <span className={`badge ${d.status === 'VERIFIED' ? 'green' : d.status === 'REJECTED' ? 'red' : 'amber'}`} style={{ fontSize: 10 }}>
+                                    {d.status}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="ghost"
+                                    style={{ padding: '3px 9px', fontSize: 11, fontWeight: 750, color: '#1d4ed8', borderColor: '#bfdbfe', background: '#eff6ff' }}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openDoc(d);
+                                    }}
+                                  >
+                                    View Doc
+                                  </button>
+                                  <a
+                                    href={`/api/documents/export?id=${d.id}`}
+                                    download
+                                    onClick={(e) => e.stopPropagation()}
+                                    style={{
+                                      padding: '3px 7px',
+                                      fontSize: 11,
+                                      background: '#ecfdf5',
+                                      color: '#047857',
+                                      borderRadius: 5,
+                                      border: '1px solid #a7f3d0',
+                                      textDecoration: 'none',
+                                    }}
+                                    title="Download Excel"
+                                  >
+                                    📊
+                                  </a>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleDeleteDocument(d);
+                                    }}
+                                    className="danger"
+                                    style={{ padding: '3px 7px', fontSize: 11, minWidth: 'auto' }}
+                                    title="Delete document"
+                                  >
+                                    🗑️
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              /* VISUAL CARD GRID PATTERN */
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 12 }}>
+                {filteredRows.slice(0, 120).map((d) => {
+                  const isSel = selected?.id === d.id;
+                  const isImg = /\.(png|jpe?g|webp|bmp)$/i.test(d.original_filename || '');
+                  const isXls = /\.xlsx?$/i.test(d.original_filename || '');
+                  return (
+                    <div
+                      key={d.id}
+                      onClick={() => openDoc(d)}
+                      style={{
+                        border: isSel ? '2px solid #1d4ed8' : '1px solid #e2e8f0',
+                        background: isSel ? '#eff6ff' : '#ffffff',
+                        borderRadius: 10,
+                        padding: 12,
+                        cursor: 'pointer',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                        boxShadow: '0 2px 8px rgba(15, 35, 65, 0.04)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                        <span style={{ fontSize: 22 }}>{isXls ? '📊' : isImg ? '🖼️' : '📄'}</span>
+                        <span className={`badge ${d.status === 'VERIFIED' ? 'green' : d.status === 'REJECTED' ? 'red' : 'amber'}`} style={{ fontSize: 9.5 }}>
+                          {d.status}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 12.5, fontWeight: 800, color: '#0b2345', wordBreak: 'break-word', lineHeight: 1.3 }}>
+                        {d.original_filename}
+                      </div>
+                      <div style={{ fontSize: 11, color: '#475569' }}>
+                        {d.vendor_name || 'Vendor pending'}
+                      </div>
+                      <div style={{ fontSize: 10.5, color: '#64748b', display: 'flex', justifyContent: 'space-between', marginTop: 'auto', paddingTop: 6, borderTop: '1px solid #f1f5f9' }}>
+                        <span>{d.document_date ? new Date(d.document_date).toLocaleDateString('en-GB') : '—'}</span>
+                        <b>{d.classification_code || d.document_type}</b>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* Side-by-Side Full Document Review & Verification Workspace */}
       {selected && detail && (
         <section
+          ref={viewerRef}
           className="panel"
           style={{
             marginTop: 24,

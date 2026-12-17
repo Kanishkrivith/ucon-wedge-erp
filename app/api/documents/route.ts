@@ -175,6 +175,9 @@ export async function GET(req: Request) {
         d.classification_code,
         d.destination_module,
         d.ai_confidence,
+        d.source_folder,
+        d.mime_type,
+        COALESCE(d.is_duplicate, false) AS is_duplicate,
         d.created_at,
         v.canonical_name AS vendor_name
       FROM documents d
@@ -186,8 +189,9 @@ export async function GET(req: Request) {
           WHEN 'VERIFIED' THEN 2
           ELSE 3
         END,
+        d.document_date DESC NULLS LAST,
         d.created_at DESC
-      LIMIT 200
+      LIMIT 1500
     `);
 
     const stats = await pool.query(`

@@ -138,15 +138,12 @@ Return STRICTLY a JSON object with this exact schema (no markdown, no backticks,
   "full_text_summary": "Extracted OCR text from the document"
 }`;
 
-  // Call Gemini Flash models (prioritizing ultra-fast, high-availability models with timeout guard)
+  // Call active Gemini 3 Flash models (prioritizing ultra-fast verified models with timeout guard)
   const models = [
-    'gemini-flash-lite-latest',
-    'gemini-2.5-flash',
+    'gemini-3.1-flash-lite',
     'gemini-3.5-flash-lite',
-    'gemini-2.5-flash-lite',
-    'gemini-flash-latest',
-    'gemini-3.7-flash',
-    'gemini-3.5-flash',
+    'gemini-3.8-flash',
+    'gemini-flash-lite-latest',
   ];
   let lastError: any = null;
   let rawResponseText = '';
