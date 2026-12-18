@@ -77,6 +77,8 @@ export async function GET() {
       cncVendorMonthlyRes,
       categoryDistRes,
       vendorCountRes,
+      rodsCutMonthlyRes,
+      processLaborMonthlyRes,
     ] = await Promise.all([
       computeLiveStockSnapshot(),
       pool.query(`
@@ -236,6 +238,29 @@ export async function GET() {
         ORDER BY line_count DESC
       `),
       pool.query(`SELECT COUNT(*)::int AS cnt FROM vendors WHERE active = true`),
+      // 20MnCr5 Rod Cutting volume (rods cut for CNC vendors) per month
+      pool.query(`
+        SELECT to_char(d.document_date, 'YYYY-MM') AS ym,
+               COALESCE(SUM(dli.quantity), 0)::numeric AS rods_cut
+        FROM document_line_items dli
+        JOIN documents d ON d.id = dli.document_id
+        WHERE COALESCE(d.is_duplicate, false) = false
+          AND d.document_date IS NOT NULL
+          AND (
+            UPPER(COALESCE(dli.sub_category, '')) LIKE '%ROD CUTTING%'
+            OR UPPER(COALESCE(dli.sub_category, '')) LIKE '%BANDSAW%'
+          )
+        GROUP BY 1
+      `),
+      // Process-wise labor hours & labor cost per month (if table exists)
+      pool.query(`
+        SELECT month_key AS ym, process_code,
+               COALESCE(SUM(operators_count), 0)::numeric AS operators,
+               COALESCE(SUM(total_labor_hours), 0)::numeric AS hours,
+               COALESCE(SUM(labor_cost_inr), 0)::numeric AS cost_inr
+        FROM process_labor_logs
+        GROUP BY 1, 2
+      `).catch(() => ({ rows: [] })),
     ]);
 
     // Build chronological monthly dataset (exact parity with /api/management-summary)
@@ -245,16 +270,22 @@ export async function GET() {
       monthShort: string;
       fy: string;
       steelMT: number;
+      rodsCutQty: number;
       steelSpend: number;
       cuttingSpend: number;
       cncSpend: number;
       htSpend: number;
+      springSpend: number;
+      sawRegrindSpend: number;
+      tapRegrindSpend: number;
+      packingSpend: number;
       toolsSpend: number;
       fixedOverheads: number;
       laborWages: number;
       factoryRent: number;
       electricityPower: number;
       directGst: number;
+      processLabor: Record<string, { operators: number; hours: number; costInr: number }>;
       cncInwardPcs: number;
       inHouseCncPcs: number;
       tappingPcs: number;
@@ -297,16 +328,22 @@ export async function GET() {
           monthShort: getMonthShort(ym),
           fy: getFinancialYear(ym),
           steelMT: 0,
+          rodsCutQty: 0,
           steelSpend: 0,
           cuttingSpend: 0,
           cncSpend: 0,
           htSpend: 0,
+          springSpend: 0,
+          sawRegrindSpend: 0,
+          tapRegrindSpend: 0,
+          packingSpend: 0,
           toolsSpend: 0,
           fixedOverheads: 0,
           laborWages: 0,
           factoryRent: 0,
           electricityPower: 0,
           directGst: 0,
+          processLabor: {},
           cncInwardPcs: 0,
           inHouseCncPcs: 0,
           tappingPcs: 0,
@@ -400,10 +437,37 @@ export async function GET() {
       } else if (cat === 'HEAT_TREATMENT') {
         m.htSpend += base;
         m.directGst += gst;
+      } else if (cat === 'SPRING') {
+        m.springSpend += base;
+        m.directGst += gst;
+      } else if (cat === 'SAW_BLADE_REGRINDING') {
+        m.sawRegrindSpend += base;
+        m.directGst += gst;
+      } else if (cat === 'TAPPING_REGRINDING') {
+        m.tapRegrindSpend += base;
+        m.directGst += gst;
+      } else if (cat === 'PACKING') {
+        m.packingSpend += base;
+        m.directGst += gst;
       } else {
         m.toolsSpend += base;
         m.directGst += gst;
       }
+    }
+
+    for (const rc of rodsCutMonthlyRes.rows) {
+      const m = ensureM(rc.ym);
+      if (m) m.rodsCutQty += Math.round(n(rc.rods_cut));
+    }
+
+    for (const pl of processLaborMonthlyRes.rows) {
+      const m = ensureM(pl.ym);
+      if (!m) continue;
+      m.processLabor[pl.process_code] = {
+        operators: n(pl.operators),
+        hours: n(pl.hours),
+        costInr: Math.round(n(pl.cost_inr)),
+      };
     }
 
     for (const d of dmpMonthlyRes.rows) {
@@ -474,7 +538,16 @@ export async function GET() {
     const months = Array.from(monthMap.values())
       .sort((a, b) => a.month.localeCompare(b.month))
       .map((m) => {
-        const directOpex = m.steelSpend + m.cuttingSpend + m.cncSpend + m.htSpend + m.toolsSpend;
+        const directOpex =
+          m.steelSpend +
+          m.cuttingSpend +
+          m.cncSpend +
+          m.htSpend +
+          m.springSpend +
+          m.sawRegrindSpend +
+          m.tapRegrindSpend +
+          m.packingSpend +
+          m.toolsSpend;
         const totalOpex = directOpex + m.fixedOverheads;
         const productionCompletedPcs = m.hasAuditedRecon
           ? Math.max(m.slittingPcs, m.tappingPcs)

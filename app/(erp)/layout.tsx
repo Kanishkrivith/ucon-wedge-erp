@@ -6,6 +6,7 @@ import UconAiCopilot, { RobotIcon } from './_components/UconAiCopilot';
 
 const nav = [
   ['/dashboard', '⌂', 'Command Center'],
+  ['/process-labor', '⏱', 'Process Labor & Hours'],
   ['/management-report', '📊', 'FY Output & Investment'],
   ['/routing', '⇄', 'Routing & Flow'],
   ['/vendors', '🏢', 'Vendor Master Directory'],

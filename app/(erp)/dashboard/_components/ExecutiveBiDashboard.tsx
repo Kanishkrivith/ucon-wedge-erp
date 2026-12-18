@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useMemo } from 'react';
 import Link from 'next/link';
+import ProcessLaborView from '../../process-labor/_components/ProcessLaborView';
 
 // Luxury Executive Boardroom Palette
 const PALETTE = {
@@ -386,7 +387,7 @@ export default function ExecutiveBiDashboard({
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [activePage, setActivePage] = useState<1 | 2>(1);
+  const [activePage, setActivePage] = useState<1 | 2 | 3>(1);
 
   // Interactive BI Slicers (Left Rail)
   const [fyFilter, setFyFilter] = useState<string>('ALL');
@@ -435,10 +436,15 @@ export default function ExecutiveBiDashboard({
     let produced = 0;
     let rejections = 0;
     let steelMT = 0;
+    let rodsCutQty = 0;
     let steelSpend = 0;
     let cuttingSpend = 0;
     let cncSpend = 0;
     let htSpend = 0;
+    let springSpend = 0;
+    let sawRegrindSpend = 0;
+    let tapRegrindSpend = 0;
+    let packingSpend = 0;
     let toolsSpend = 0;
     let overheads = 0;
     let storeSent = 0;
@@ -456,6 +462,7 @@ export default function ExecutiveBiDashboard({
     let tapRej = 0;
     let slitRej = 0;
 
+    const processLaborTotals: Record<string, { operators: number; hours: number; costInr: number }> = {};
     const partnerTotals: Record<string, number> = {};
     const machineTotals = {
       cnc: { day: 0, night: 0, rej: 0 },
@@ -481,10 +488,15 @@ export default function ExecutiveBiDashboard({
       tapRej += m.tapRej || 0;
       slitRej += m.slitRej || 0;
       steelMT += m.steelMT || 0;
+      rodsCutQty += m.rodsCutQty || 0;
       steelSpend += m.steelSpend || 0;
       cuttingSpend += m.cuttingSpend || 0;
       cncSpend += m.cncSpend || 0;
       htSpend += m.htSpend || 0;
+      springSpend += m.springSpend || 0;
+      sawRegrindSpend += m.sawRegrindSpend || 0;
+      tapRegrindSpend += m.tapRegrindSpend || 0;
+      packingSpend += m.packingSpend || 0;
       toolsSpend += m.toolsSpend || 0;
       overheads += m.fixedOverheads || 0;
       storeSent += m.storeDispatchedPcs || 0;
@@ -498,6 +510,14 @@ export default function ExecutiveBiDashboard({
       loggedDays += m.loggedDays || 0;
       regrindSlit += m.regrindSlit || 0;
       regrindTaps += m.regrindTaps || 0;
+
+      for (const [pCode, pl] of Object.entries(m.processLabor || {}) as Array<[string, any]>) {
+        const cur = processLaborTotals[pCode] || { operators: 0, hours: 0, costInr: 0 };
+        cur.operators = Math.max(cur.operators, Number(pl?.operators || 0));
+        cur.hours += Number(pl?.hours || 0);
+        cur.costInr += Number(pl?.costInr || 0);
+        processLaborTotals[pCode] = cur;
+      }
 
       for (const [partner, qty] of Object.entries(m.cncByPartner || {})) {
         partnerTotals[partner] = (partnerTotals[partner] || 0) + Number(qty || 0);
@@ -514,12 +534,28 @@ export default function ExecutiveBiDashboard({
       }
     }
 
-    // Apply Process Stage slicer to focused operating cost if user selects a specific stage
-    let operatingCost = steelSpend + cuttingSpend + cncSpend + htSpend + toolsSpend + overheads;
+    const totalAllOpex =
+      steelSpend +
+      cuttingSpend +
+      cncSpend +
+      htSpend +
+      springSpend +
+      sawRegrindSpend +
+      tapRegrindSpend +
+      packingSpend +
+      toolsSpend +
+      overheads;
+
+    // Apply Process Stage slicer to focused operating cost if user selects a specific separated process
+    let operatingCost = totalAllOpex;
     if (stageFilter === 'RAW_STEEL') operatingCost = steelSpend;
-    else if (stageFilter === 'CNC_CUTTING') operatingCost = cuttingSpend + cncSpend;
+    else if (stageFilter === 'ROD_CUTTING') operatingCost = cuttingSpend;
+    else if (stageFilter === 'CNC_TURNING') operatingCost = cncSpend;
     else if (stageFilter === 'HEAT_TREATMENT') operatingCost = htSpend;
-    else if (stageFilter === 'TOOLS_SPRINGS') operatingCost = toolsSpend;
+    else if (stageFilter === 'SPRING') operatingCost = springSpend + (processLaborTotals['SPRING_ASSEMBLY']?.costInr || 0);
+    else if (stageFilter === 'SAW_REGRIND') operatingCost = sawRegrindSpend + (processLaborTotals['SAW_BLADE_REGRINDING']?.costInr || 0);
+    else if (stageFilter === 'TAP_REGRIND') operatingCost = tapRegrindSpend + (processLaborTotals['TAPPING_REGRINDING']?.costInr || 0);
+    else if (stageFilter === 'TOOLS_PACKING') operatingCost = toolsSpend + packingSpend;
 
     const unitCost = produced > 0 ? operatingCost / produced : 0;
     const yieldPct = produced + rejections > 0 ? (produced / (produced + rejections)) * 100 : 100;
@@ -545,12 +581,18 @@ export default function ExecutiveBiDashboard({
       tapRej,
       slitRej,
       steelMT,
+      rodsCutQty,
       steelSpend,
       cuttingSpend,
       cncSpend,
       htSpend,
+      springSpend,
+      sawRegrindSpend,
+      tapRegrindSpend,
+      packingSpend,
       toolsSpend,
       overheads,
+      totalAllOpex,
       operatingCost,
       unitCost,
       yieldPct,
@@ -566,6 +608,7 @@ export default function ExecutiveBiDashboard({
       loggedDays,
       regrindSlit,
       regrindTaps,
+      processLaborTotals,
       partnerTotals,
       machineTotals,
       prodDeltaPct,
@@ -614,9 +657,12 @@ export default function ExecutiveBiDashboard({
   const costDonutSlices = useMemo(() => {
     return [
       { label: 'Raw Steel (20MnCr5)', value: kpis.steelSpend, color: '#0f2747', formatted: fmtINRCompact(kpis.steelSpend) },
-      { label: 'CNC & Rod Cutting', value: kpis.cncSpend + kpis.cuttingSpend, color: '#059669', formatted: fmtINRCompact(kpis.cncSpend + kpis.cuttingSpend) },
+      { label: '20MnCr5 Rod Cutting (CNC)', value: kpis.cuttingSpend, color: '#0284c7', formatted: fmtINRCompact(kpis.cuttingSpend) },
+      { label: 'CNC Wedge Turning', value: kpis.cncSpend, color: '#059669', formatted: fmtINRCompact(kpis.cncSpend) },
       { label: 'Heat Treatment', value: kpis.htSpend, color: '#c89b3c', formatted: fmtINRCompact(kpis.htSpend) },
-      { label: 'Tools, Taps & Springs', value: kpis.toolsSpend, color: '#2563eb', formatted: fmtINRCompact(kpis.toolsSpend) },
+      { label: 'Spring', value: kpis.springSpend, color: '#d97706', formatted: fmtINRCompact(kpis.springSpend) },
+      { label: 'Saw & Tap Regrinding', value: kpis.sawRegrindSpend + kpis.tapRegrindSpend, color: '#7c3aed', formatted: fmtINRCompact(kpis.sawRegrindSpend + kpis.tapRegrindSpend) },
+      { label: 'Tools, Coolants & Packing', value: kpis.toolsSpend + kpis.packingSpend, color: '#2563eb', formatted: fmtINRCompact(kpis.toolsSpend + kpis.packingSpend) },
       { label: 'Labor, Rent & Power', value: kpis.overheads, color: '#6366f1', formatted: fmtINRCompact(kpis.overheads) },
     ].filter((s) => s.value > 0);
   }, [kpis]);
@@ -714,7 +760,7 @@ export default function ExecutiveBiDashboard({
             </div>
           </div>
 
-          {/* 2-PAGE EXECUTIVE VIEW SWITCHER */}
+          {/* 3-PAGE EXECUTIVE VIEW SWITCHER */}
           <div
             style={{
               display: 'inline-flex',
@@ -723,16 +769,17 @@ export default function ExecutiveBiDashboard({
               borderRadius: 11,
               border: '1px solid rgba(200, 155, 60, 0.28)',
               gap: 4,
+              flexWrap: 'wrap',
             }}
           >
             <button
               type="button"
               onClick={() => setActivePage(1)}
               style={{
-                padding: '8px 16px',
+                padding: '8px 14px',
                 borderRadius: 8,
                 border: 'none',
-                fontSize: 12,
+                fontSize: 11.5,
                 fontWeight: 800,
                 cursor: 'pointer',
                 background: activePage === 1 ? 'linear-gradient(135deg, #d8b15a, #b68a2e)' : 'transparent',
@@ -740,16 +787,16 @@ export default function ExecutiveBiDashboard({
                 transition: 'all 0.15s ease',
               }}
             >
-              01 · Production, Cost &amp; Quality
+              01 · Production &amp; Cost
             </button>
             <button
               type="button"
               onClick={() => setActivePage(2)}
               style={{
-                padding: '8px 16px',
+                padding: '8px 14px',
                 borderRadius: 8,
                 border: 'none',
-                fontSize: 12,
+                fontSize: 11.5,
                 fontWeight: 800,
                 cursor: 'pointer',
                 background: activePage === 2 ? 'linear-gradient(135deg, #d8b15a, #b68a2e)' : 'transparent',
@@ -757,7 +804,24 @@ export default function ExecutiveBiDashboard({
                 transition: 'all 0.15s ease',
               }}
             >
-              02 · Supply Chain, Stock WIP &amp; CapEx
+              02 · Stock WIP &amp; CapEx
+            </button>
+            <button
+              type="button"
+              onClick={() => setActivePage(3)}
+              style={{
+                padding: '8px 14px',
+                borderRadius: 8,
+                border: 'none',
+                fontSize: 11.5,
+                fontWeight: 800,
+                cursor: 'pointer',
+                background: activePage === 3 ? 'linear-gradient(135deg, #d8b15a, #b68a2e)' : 'transparent',
+                color: activePage === 3 ? PALETTE.obsidian : '#cbd5e1',
+                transition: 'all 0.15s ease',
+              }}
+            >
+              03 · Process Labor &amp; Hours
             </button>
           </div>
 
@@ -931,7 +995,7 @@ export default function ExecutiveBiDashboard({
               </div>
             </div>
 
-            {/* Slicer 3: Process Stage */}
+            {/* Slicer 3: Process Stage (Separated Granular Operations) */}
             <div>
               <div style={{ fontSize: 10, fontWeight: 800, color: PALETTE.muted, textTransform: 'uppercase', letterSpacing: '0.7px', marginBottom: 6 }}>
                 Process Cost Focus
@@ -940,9 +1004,13 @@ export default function ExecutiveBiDashboard({
                 {[
                   ['ALL', 'All Processes'],
                   ['RAW_STEEL', 'Raw Steel (20MnCr5)'],
-                  ['CNC_CUTTING', 'Cutting & CNC'],
+                  ['ROD_CUTTING', '20MnCr5 Rod Cutting'],
+                  ['CNC_TURNING', 'CNC Wedge Turning'],
+                  ['SPRING', 'Spring Assembly'],
+                  ['SAW_REGRIND', 'Saw Blade Regrinding'],
+                  ['TAP_REGRIND', 'Tapping Regrinding'],
                   ['HEAT_TREATMENT', 'Heat Treatment'],
-                  ['TOOLS_SPRINGS', 'Tools & Springs'],
+                  ['TOOLS_PACKING', 'Tools & Packing'],
                 ].map(([code, lbl]) => {
                   const active = stageFilter === code;
                   return (
@@ -1186,7 +1254,7 @@ export default function ExecutiveBiDashboard({
                     </div>
                     <LuxuryDonut
                       slices={costDonutSlices}
-                      centerValue={fmtINRCompact(kpis.steelSpend + kpis.cuttingSpend + kpis.cncSpend + kpis.htSpend + kpis.toolsSpend + kpis.overheads)}
+                      centerValue={fmtINRCompact(kpis.totalAllOpex)}
                       centerLabel="Total OPEX"
                     />
                   </section>
@@ -1228,27 +1296,106 @@ export default function ExecutiveBiDashboard({
                       </thead>
                       <tbody>
                         {[
-                          { stage: '1. Raw Steel (20MnCr5)', vol: `${kpis.steelMT.toFixed(2)} MT`, spend: kpis.steelSpend, note: `${fmtInt(kpis.steelMT * 6600)} est. pcs` },
-                          { stage: '2. Rod Cutting & CNC Turning', vol: `${fmtInt(kpis.cncInward || kpis.inHouseCnc)} pcs`, spend: kpis.cuttingSpend + kpis.cncSpend, note: `${Object.keys(kpis.partnerTotals).length || 6} CNC units` },
-                          { stage: '3. In-House Tapping (T1–T3)', vol: `${fmtInt(kpis.tappingTotal)} pcs`, spend: 0, note: `${kpis.tapRej} rej · 99.9% yield` },
-                          { stage: '4. In-House Slitting (S1–S3)', vol: `${fmtInt(kpis.slittingTotal)} pcs`, spend: 0, note: `${kpis.regrindSlit} cutter regrinds` },
-                          { stage: '5. Heat Treatment (Case Hardening)', vol: `${fmtInt(kpis.htInward || wip?.heatTreatmentDone || 0)} pcs`, spend: kpis.htSpend, note: `${fmtInt(wip?.pendingAtHeatTreater || 0)} at HT` },
-                          { stage: '6. Tools, Taps, Springs & Overheads', vol: `${fmtInt(kpis.springTotal)} springs`, spend: kpis.toolsSpend + kpis.overheads, note: `${fmtInt(kpis.storeSent)} dispatched` },
+                          {
+                            stage: '1. Raw Steel (20MnCr5)',
+                            vol: `${kpis.steelMT.toFixed(2)} MT`,
+                            spend: kpis.steelSpend,
+                            note: `${fmtInt(kpis.steelMT * 6600)} est. pcs`,
+                          },
+                          {
+                            stage: '2. 20MnCr5 Rod Cutting for CNC Vendor',
+                            vol: kpis.rodsCutQty > 0 ? `${fmtInt(kpis.rodsCutQty)} rods` : 'Cutting Yard',
+                            spend: kpis.cuttingSpend,
+                            note: kpis.processLaborTotals['ROD_CUTTING']?.hours
+                              ? `${kpis.processLaborTotals['ROD_CUTTING'].hours.toFixed(0)} hrs labor`
+                              : 'Bandsaw Cutting (SMI)',
+                          },
+                          {
+                            stage: '3. CNC Wedge Turning',
+                            vol: `${fmtInt(kpis.cncInward || kpis.inHouseCnc)} pcs`,
+                            spend: kpis.cncSpend,
+                            note: kpis.processLaborTotals['CNC_TURNING']?.hours
+                              ? `${Object.keys(kpis.partnerTotals).length || 6} units · ${kpis.processLaborTotals['CNC_TURNING'].hours.toFixed(0)} hrs`
+                              : `${Object.keys(kpis.partnerTotals).length || 6} CNC units`,
+                          },
+                          {
+                            stage: '4. In-House Tapping (T1–T3)',
+                            vol: `${fmtInt(kpis.tappingTotal)} pcs`,
+                            spend: kpis.processLaborTotals['TAPPING']?.costInr || 0,
+                            note: kpis.processLaborTotals['TAPPING']?.hours
+                              ? `${kpis.processLaborTotals['TAPPING'].hours.toFixed(0)} hrs · ${kpis.tapRej} rej`
+                              : `${kpis.tapRej} rej · 99.9% yield`,
+                          },
+                          {
+                            stage: '5. In-House Slitting (S1–S3)',
+                            vol: `${fmtInt(kpis.slittingTotal)} pcs`,
+                            spend: kpis.processLaborTotals['SLITTING']?.costInr || 0,
+                            note: kpis.processLaborTotals['SLITTING']?.hours
+                              ? `${kpis.processLaborTotals['SLITTING'].hours.toFixed(0)} hrs labor`
+                              : '3× Accurate Slitting',
+                          },
+                          {
+                            stage: '6. Spring Assembly (High-Labor)',
+                            vol: `${fmtInt(kpis.springTotal)} pcs`,
+                            spend: kpis.springSpend + (kpis.processLaborTotals['SPRING_ASSEMBLY']?.costInr || 0),
+                            note: kpis.processLaborTotals['SPRING_ASSEMBLY']?.hours
+                              ? `${kpis.processLaborTotals['SPRING_ASSEMBLY'].hours.toFixed(0)} hrs labor`
+                              : 'High-labor manual bench',
+                          },
+                          {
+                            stage: '7. Regrinding of Saw Blade',
+                            vol: `${fmtInt(kpis.regrindSlit)} blades`,
+                            spend: kpis.sawRegrindSpend + (kpis.processLaborTotals['SAW_BLADE_REGRINDING']?.costInr || 0),
+                            note: kpis.processLaborTotals['SAW_BLADE_REGRINDING']?.hours
+                              ? `${kpis.processLaborTotals['SAW_BLADE_REGRINDING'].hours.toFixed(0)} hrs labor`
+                              : 'Steel Magic + Coating',
+                          },
+                          {
+                            stage: '8. Tapping Regrinding',
+                            vol: `${fmtInt(kpis.regrindTaps)} taps`,
+                            spend: kpis.tapRegrindSpend + (kpis.processLaborTotals['TAPPING_REGRINDING']?.costInr || 0),
+                            note: kpis.processLaborTotals['TAPPING_REGRINDING']?.hours
+                              ? `${kpis.processLaborTotals['TAPPING_REGRINDING'].hours.toFixed(0)} hrs labor`
+                              : 'Bhavya Tap Re-Grinder',
+                          },
+                          {
+                            stage: '9. Heat Treatment (Case Hardening)',
+                            vol: `${fmtInt(kpis.htInward || wip?.heatTreatmentDone || 0)} pcs`,
+                            spend: kpis.htSpend,
+                            note: `${fmtInt(wip?.pendingAtHeatTreater || 0)} at HT`,
+                          },
+                          {
+                            stage: '10. Tools, Coolants, Packing & Factory Overheads',
+                            vol: `${fmtInt(kpis.storeSent)} dispatched`,
+                            spend:
+                              kpis.toolsSpend +
+                              kpis.packingSpend +
+                              Math.max(
+                                0,
+                                kpis.overheads -
+                                  ((kpis.processLaborTotals['TAPPING']?.costInr || 0) +
+                                    (kpis.processLaborTotals['SLITTING']?.costInr || 0) +
+                                    (kpis.processLaborTotals['SPRING_ASSEMBLY']?.costInr || 0) +
+                                    (kpis.processLaborTotals['SAW_BLADE_REGRINDING']?.costInr || 0) +
+                                    (kpis.processLaborTotals['TAPPING_REGRINDING']?.costInr || 0))
+                              ),
+                            note: 'Tools, Oil, Crates, Rent & Power',
+                          },
                         ].map((row, i) => (
-                          <tr key={row.stage} style={{ borderBottom: '1px solid #f1f5f9', background: i % 2 === 1 ? '#fafbfd' : '#ffffff' }}>
-                            <td style={{ padding: '9px 10px', fontWeight: 750, color: PALETTE.obsidian }}>{row.stage}</td>
-                            <td style={{ padding: '9px 10px', textAlign: 'right', fontWeight: 700, color: '#334155' }}>{row.vol}</td>
-                            <td style={{ padding: '9px 10px', textAlign: 'right', fontWeight: 800, color: PALETTE.navy }}>
+                          <tr key={row.stage} style={{ borderBottom: '1px solid #f1f5f9', background: row.stage.includes('Spring') ? '#fffdf2' : i % 2 === 1 ? '#fafbfd' : '#ffffff' }}>
+                            <td style={{ padding: '8px 10px', fontWeight: 750, color: PALETTE.obsidian }}>{row.stage}</td>
+                            <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 700, color: '#334155' }}>{row.vol}</td>
+                            <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 800, color: PALETTE.navy }}>
                               {row.spend > 0 ? fmtINRFull(row.spend) : 'In-House'}
                             </td>
-                            <td style={{ padding: '9px 10px', textAlign: 'right', fontSize: 11, color: PALETTE.emerald, fontWeight: 700 }}>{row.note}</td>
+                            <td style={{ padding: '8px 10px', textAlign: 'right', fontSize: 11, color: row.stage.includes('Spring') ? PALETTE.goldDark : PALETTE.emerald, fontWeight: 700 }}>{row.note}</td>
                           </tr>
                         ))}
                         <tr style={{ background: '#0f2747', color: '#ffffff' }}>
                           <td style={{ padding: '10px', fontWeight: 850, borderRadius: '0 0 0 7px' }}>TOTAL OPERATING SUMMARY</td>
                           <td style={{ padding: '10px', textAlign: 'right', fontWeight: 850 }}>{fmtInt(kpis.produced)} pcs</td>
                           <td style={{ padding: '10px', textAlign: 'right', fontWeight: 900, color: '#f3e5c0' }}>
-                            {fmtINRFull(kpis.steelSpend + kpis.cuttingSpend + kpis.cncSpend + kpis.htSpend + kpis.toolsSpend + kpis.overheads)}
+                            {fmtINRFull(kpis.totalAllOpex)}
                           </td>
                           <td style={{ padding: '10px', textAlign: 'right', fontWeight: 800, color: '#86efac', borderRadius: '0 0 7px 0' }}>
                             {kpis.unitCost > 0 ? `₹${kpis.unitCost.toFixed(2)} / wedge` : '—'}
@@ -1389,7 +1536,7 @@ export default function ExecutiveBiDashboard({
                   </section>
                 </div>
               </>
-            ) : (
+            ) : activePage === 2 ? (
               /* ===================== PAGE 2: SUPPLY CHAIN, LIVE STOCK WIP & CAPEX FLEET ===================== */
               <>
                 {/* END-TO-END LIVE MATERIAL FLOW PIPELINE */}
@@ -1627,6 +1774,9 @@ export default function ExecutiveBiDashboard({
                   </section>
                 </div>
               </>
+            ) : (
+              /* ===================== PAGE 3: PROCESS LABOR HOURS, WAGES & RESOURCE PLANNING ===================== */
+              <ProcessLaborView embedded />
             )}
 
             {/* BOTTOM LUXURY NAVIGATION STRIP (Inspired by Reference Banner) */}
@@ -1642,10 +1792,10 @@ export default function ExecutiveBiDashboard({
               }}
             >
               {[
+                { href: '/process-labor', icon: '⏱', title: 'PROCESS LABOR & HOURS', sub: 'Operation Time & Manpower Plan' },
                 { href: '/production', icon: '⚙', title: 'TRACK PRODUCTION', sub: 'Daily Shifts & Machines' },
                 { href: '/management-report', icon: '₹', title: 'COST CONTROL', sub: 'FY Output vs Investment' },
                 { href: '/inventory', icon: '▦', title: 'LIVE STOCK & WIP', sub: 'Steel, Rods & Heat Treatment' },
-                { href: '/registry', icon: '📋', title: 'TRACEABILITY', sub: 'Heat Lots, MTC & Challans' },
               ].map((item) => (
                 <Link
                   key={item.href}

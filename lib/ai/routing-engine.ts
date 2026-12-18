@@ -550,14 +550,23 @@ export function classifyLineWith3LayerEngine(input: {
     if (/SCRAP\s*SALE|TURNING\s*SCRAP/.test(desc)) {
       return finalize('V. SCRAP AND RECOVERY', 'TURNING SCRAP', 'SCRAP & RECOVERY', 'OPEX', 'SCRAP RECOVERY', 'L3:SCRAP');
     }
-    const sub = /BAND\s*SAW|BANDSAW|CUTTING\s*AND\s*RETURN|ROD\s*CUTTING|END\s*BIT/.test(desc)
-      ? 'BANDSAW CUTTING'
-      : /CHAMFER/.test(desc)
+    const isRodCutting = /BAND\s*SAW|BANDSAW|CUTTING\s*AND\s*RETURN|ROD\s*CUTTING|END\s*BIT/.test(desc);
+    if (isRodCutting) {
+      return finalize(
+        'K. CHAMFERING AND MACHINING SERVICES',
+        '20MNCR5 ROD CUTTING FOR CNC VENDOR',
+        'PRODUCTION PROCESS COST',
+        'OPEX',
+        '20MNCR5 ROD CUTTING FOR CNC VENDOR',
+        'L2:ROD_CUTTING_FOR_CNC_VENDOR'
+      );
+    }
+    const sub = /CHAMFER/.test(desc)
       ? 'CHAMFERING SERVICE'
       : /TURNING/.test(desc)
       ? 'CNC TURNING SERVICE'
       : 'CNC MACHINING SERVICE';
-    return finalize('K. CHAMFERING AND MACHINING SERVICES', sub, 'PRODUCTION PROCESS COST', 'OPEX', 'CNC', 'L2:CNC_CUTTING_JOBWORK');
+    return finalize('K. CHAMFERING AND MACHINING SERVICES', sub, 'PRODUCTION PROCESS COST', 'OPEX', 'CNC', 'L2:CNC_JOBWORK');
   }
 
   // 4. Coolants, Oils, Lubrication & Chemicals (Check BEFORE multi-purpose machine vendors like Prewo-Reform!)
@@ -620,19 +629,19 @@ export function classifyLineWith3LayerEngine(input: {
     }
   }
 
-  // 7. Tool Regrinding & PVD Coating (`L`)
+  // 7. Tool Regrinding & PVD Coating (`L` — Strictly Separated: Saw Blade Regrinding vs. Tapping Regrinding!)
   if (/RE[\-\s]?GRIND|SHARPEN|COATING|PVD|TIN\s*COAT|BALINIT|OERLIKON|BALZERS|GRINDING\s*WHEEL|DIAMOND\s*WHEEL/.test(`${desc} ${vn}`)) {
-    const sub = /TAP.*RE[\-\s]?GRIND/.test(desc)
+    const isTapRegrind = /\bTAP\b|TAPPING/.test(desc) && !/SLIT|SAW|BLADE|CUTTER/.test(desc);
+    const sub = isTapRegrind
       ? 'TAP REGRINDING'
       : /COAT|BALINIT|OERLIKON|BALZERS/.test(`${desc} ${vn}`)
       ? 'SLITTING BLADE COATING'
       : /WHEEL/.test(desc)
       ? 'GRINDING WHEEL'
-      : /SLIT|SAW|BLADE/.test(desc)
-      ? 'SLITTING BLADE REGRINDING'
-      : 'TOOL REGRINDING';
-    const dest = /TAP/.test(desc) ? 'TAPPING TOOLS' : 'SLITTING TOOLS';
-    return finalize('L. GRINDING AND REGRINDING', sub, dest, 'OPEX', dest, 'L2:REGRINDING_COATING');
+      : 'SLITTING BLADE REGRINDING';
+    const dest = isTapRegrind ? 'TAPPING TOOLS' : 'SLITTING TOOLS';
+    const head = isTapRegrind ? 'TAPPING REGRINDING' : 'SAW BLADE REGRINDING';
+    return finalize('L. GRINDING AND REGRINDING', sub, dest, 'OPEX', head, isTapRegrind ? 'L2:TAPPING_REGRINDING' : 'L2:SAW_BLADE_REGRINDING');
   }
 
   // 8. Slitting Saws & Cutters (`G`)

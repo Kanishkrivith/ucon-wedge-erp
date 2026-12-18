@@ -295,6 +295,7 @@ export const MASTER_CATEGORY_GROUPS: CanonicalCategoryGroup[] = [
     defaultCostingHead: 'CNC',
     defaultAccounting: 'OPEX',
     categories: [
+      '20MNCR5 ROD CUTTING FOR CNC VENDOR',
       'BANDSAW CUTTING',
       'CNC MACHINING SERVICE',
       'CNC TURNING SERVICE',
@@ -663,16 +664,19 @@ export const ERP_DESTINATION_MODULES = [
   'ADMINISTRATION',
 ] as const;
 
-// Master Costing Heads (Section 16)
+// Master Costing Heads (Section 16 — Separated Processes for Granular Resource & Cost Planning)
 export const MASTER_COSTING_HEADS = [
   'RAW MATERIAL',
+  '20MNCR5 ROD CUTTING FOR CNC VENDOR',
   'MACHINES & CAPEX',
   'CNC',
   'CNC TOOLS',
   'TAPPING',
   'TAPPING TOOLS',
+  'TAPPING REGRINDING',
   'SLITTING',
   'SLITTING TOOLS',
+  'SAW BLADE REGRINDING',
   'CONSUMABLES',
   'WASHING',
   'HEAT TREATMENT',
@@ -813,9 +817,9 @@ export function resolveCanonicalCategory(desc: string, currentCategory?: string)
   if (/BAND\s*SAW|BANDSAW|CUTTING\s*AND\s*RETURN|ROD\s*CUTTING|END\s*BIT\s*RETURN/.test(text)) {
     return {
       groupName: 'K. CHAMFERING AND MACHINING SERVICES',
-      subCategory: 'BANDSAW CUTTING',
+      subCategory: '20MNCR5 ROD CUTTING FOR CNC VENDOR',
       destinationModule: 'PRODUCTION PROCESS COST',
-      costingHead: 'CNC',
+      costingHead: '20MNCR5 ROD CUTTING FOR CNC VENDOR',
       capexOrOpex: 'OPEX',
     };
   }
