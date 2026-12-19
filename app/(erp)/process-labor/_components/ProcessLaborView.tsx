@@ -60,7 +60,7 @@ interface EditableProcessRow {
 
 export default function ProcessLaborView({ embedded = false }: { embedded?: boolean }) {
   const [mode, setMode] = useState<'MONTH' | 'FY' | 'ALL'>('MONTH');
-  const [selectedMonth, setSelectedMonth] = useState<string>('2026-10');
+  const [selectedMonth, setSelectedMonth] = useState<string>('2026-12');
   const [selectedFy, setSelectedFy] = useState<string>('FY 2026-27');
   const [availableMonths, setAvailableMonths] = useState<string[]>(['2026-12', '2026-11', '2026-10']);
   const [rows, setRows] = useState<EditableProcessRow[]>([]);

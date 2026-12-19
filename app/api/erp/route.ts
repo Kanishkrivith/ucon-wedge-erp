@@ -75,7 +75,7 @@ export async function GET(req: Request) {
 
       return ok({
         metrics: {
-          latestProductionMonth: lr?.month_key || '2026-10',
+          latestProductionMonth: lr?.month_key || '2026-12',
           monthlyGood: good,
           monthlyTapping: lr ? Number(lr.official_tap1_ok || 0) + Number(lr.official_tap2_ok || 0) + Number(lr.official_tap3_ok || 0) : 0,
           monthlyCncInput: lr ? Number(lr.cnc_input_total || 0) : 0,

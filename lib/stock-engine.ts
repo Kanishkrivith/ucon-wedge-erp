@@ -57,9 +57,9 @@ export async function getDailyProductionMonthData(requestedMonth?: string) {
   const activeMonth =
     requestedMonth && /^\d{4}-\d{2}$/.test(requestedMonth)
       ? requestedMonth
-      : availableMonths.includes('2026-10')
-      ? '2026-10'
-      : availableMonths[0] || '2026-10';
+      : availableMonths.includes(currentMonthKey)
+      ? currentMonthKey
+      : availableMonths[0] || currentMonthKey;
 
   const [daysRes, recRes, cncInwardRes, htOutRes, htInRes, storeOutRes] = await Promise.all([
     pool.query(
@@ -410,21 +410,27 @@ export async function computeLiveStockSnapshot() {
       WHERE flow_stage = 'FINISHED_WEDGE_DISPATCH'
     `),
     pool.query(`
+      WITH latest_audit AS (
+        SELECT COALESCE(
+          (SELECT month_key FROM monthly_production_reconciliation WHERE is_locked_audited = true ORDER BY month_key DESC LIMIT 1),
+          '2026-11'
+        ) AS mk
+      )
       SELECT
         COALESCE(SUM(cnc_day + cnc_night), 0)::int AS cnc_all,
-        COALESCE(SUM(CASE WHEN month_key > '2026-10' THEN cnc_day + cnc_night ELSE 0 END), 0)::int AS cnc_post_oct,
-        COALESCE(SUM(CASE WHEN month_key > '2026-10' THEN tap1_day + tap1_night + tap2_day + tap2_night + tap3_day + tap3_night ELSE 0 END), 0)::int AS tap_post_oct,
-        COALESCE(SUM(CASE WHEN month_key > '2026-10' THEN slit1_day + slit1_night + slit2_day + slit2_night + slit3_day + slit3_night ELSE 0 END), 0)::int AS slit_post_oct,
-        COALESCE(SUM(CASE WHEN month_key > '2026-10' THEN spring_day + spring_night ELSE 0 END), 0)::int AS spring_post_oct,
-        COALESCE(SUM(CASE WHEN month_key > '2026-10' THEN ht_sent_qty ELSE 0 END), 0)::int AS ht_sent_post_oct,
-        COALESCE(SUM(CASE WHEN month_key > '2026-10' THEN ht_received_qty ELSE 0 END), 0)::int AS ht_rec_post_oct,
-        COALESCE(SUM(CASE WHEN month_key > '2026-10' THEN store_dispatched_qty ELSE 0 END), 0)::int AS store_post_oct,
+        COALESCE(SUM(CASE WHEN month_key > (SELECT mk FROM latest_audit) THEN cnc_day + cnc_night ELSE 0 END), 0)::int AS cnc_post_audit,
+        COALESCE(SUM(CASE WHEN month_key > (SELECT mk FROM latest_audit) THEN tap1_day + tap1_night + tap2_day + tap2_night + tap3_day + tap3_night ELSE 0 END), 0)::int AS tap_post_audit,
+        COALESCE(SUM(CASE WHEN month_key > (SELECT mk FROM latest_audit) THEN slit1_day + slit1_night + slit2_day + slit2_night + slit3_day + slit3_night ELSE 0 END), 0)::int AS slit_post_audit,
+        COALESCE(SUM(CASE WHEN month_key > (SELECT mk FROM latest_audit) THEN spring_day + spring_night ELSE 0 END), 0)::int AS spring_post_audit,
+        COALESCE(SUM(CASE WHEN month_key > (SELECT mk FROM latest_audit) THEN ht_sent_qty ELSE 0 END), 0)::int AS ht_sent_post_audit,
+        COALESCE(SUM(CASE WHEN month_key > (SELECT mk FROM latest_audit) THEN ht_received_qty ELSE 0 END), 0)::int AS ht_rec_post_audit,
+        COALESCE(SUM(CASE WHEN month_key > (SELECT mk FROM latest_audit) THEN store_dispatched_qty ELSE 0 END), 0)::int AS store_post_audit,
         COALESCE(SUM(regrind_slit_cutters), 0)::int AS total_regrind_cutters,
         COALESCE(SUM(regrind_taps), 0)::int AS total_regrind_taps,
         MAX(production_date)::text AS latest_prod_date
       FROM daily_machine_production
     `),
-    pool.query(`SELECT * FROM monthly_production_reconciliation WHERE month_key = '2026-10' LIMIT 1`),
+    pool.query(`SELECT * FROM monthly_production_reconciliation WHERE is_locked_audited = true ORDER BY month_key DESC LIMIT 1`),
     pool.query(`
       SELECT
         e.category,
@@ -503,11 +509,12 @@ export async function computeLiveStockSnapshot() {
   const cncOctMap = new Map<string, number>();
   for (const r of cncInOctRes.rows) cncOctMap.set(String(r.vendor), n(r.pcs));
 
-  // UCON In-House CNC: Oct logbook (5,071) + post-Oct live + 12/10 logbook cumulative note (7,784 pcs from 1,200 kg rods)
-  const uconCncOct = n(octRec.official_cnc_ok || 5071);
-  const uconCncPostOct = n(dmp.cnc_post_oct);
-  const uconCncCumulative = Math.max(7784, uconCncOct) + uconCncPostOct;
-  const uconRodsGivenKg = 1200 + Math.round((uconCncPostOct / YIELD_ACTUAL_UCON_CNC_PCS_PER_MT) * 1000);
+  // UCON In-House CNC: full cumulative logbook total (May 2025 -> current month) + latest cycle
+  const latestAuditMonth = String(octRec.month_key || '2026-11');
+  const uconCncAudit = n(octRec.official_cnc_ok || 4410);
+  const uconCncPostAudit = n(dmp.cnc_post_audit);
+  const uconCncCumulative = Math.max(n(dmp.cnc_all), uconCncAudit + uconCncPostAudit);
+  const uconRodsGivenKg = Math.round((uconCncCumulative / YIELD_ACTUAL_UCON_CNC_PCS_PER_MT) * 1000);
 
   // Sri Murugan Industries Cutting Yard + CNC balance
   const smiWedgesReturned = cncInMap.get('SRI MURUGAN INDUSTRIES') || 0;
@@ -550,7 +557,7 @@ export async function computeLiveStockSnapshot() {
     rodsGivenKg: uconRodsGivenKg,
     expectedWedges: uconExpected,
     wedgesReturnedTotal: uconCncCumulative,
-    wedgesReturnedOct: uconCncOct + uconCncPostOct,
+    wedgesReturnedOct: uconCncAudit + uconCncPostAudit,
     pendingWedges: Math.max(0, uconExpected - uconCncCumulative),
     pendingMT: Number((Math.max(0, uconExpected - uconCncCumulative) / YIELD_ACTUAL_UCON_CNC_PCS_PER_MT).toFixed(3)),
     yieldStatus: '6,487 pcs/MT Verified (12/10 Logbook)',
@@ -602,29 +609,29 @@ export async function computeLiveStockSnapshot() {
   const totalPendingAtCncVendorsPcs = vendorBalances.reduce((s, r) => s + r.pendingWedges, 0);
   const totalPendingAtCncVendorsMT = Number(vendorBalances.reduce((s, r) => s + r.pendingMT, 0).toFixed(3));
 
-  // 3. UCON Production Unit In-House Mingle WIP Pipeline (Live Auto-Synced!)
-  const octCncInput = n(octRec.cnc_input_total || 86541);
-  const octTapTotal = n(octRec.official_tap1_ok || 38741) + n(octRec.official_tap2_ok || 47748) + n(octRec.official_tap3_ok || 0);
-  const octSlitTotal = n(octRec.official_overall_slitting || 78845);
-  const octSpringTotal = n(octRec.official_spring_ok || 26368);
-  const octHtDone = n(octRec.ht_done_qty || 30830);
-  const octReadyToHeat = n(octRec.ready_to_heat_qty || 7750);
-  const octHtNotReceived = n(octRec.ht_not_received_qty || 40265);
-  const octSentToStore = n(octRec.sent_to_store_qty || 65600);
-  const octReadyToSite = n(octRec.ready_to_site_qty || 30600);
+  // 3. UCON Production Unit In-House Mingle WIP Pipeline (Latest Audited Month + Live Post-Audit MTD!)
+  const auditCncInput = n(octRec.cnc_input_total || 62907);
+  const auditTapTotal = n(octRec.official_tap1_ok || 35863) + n(octRec.official_tap2_ok || 33120) + n(octRec.official_tap3_ok || 0);
+  const auditSlitTotal = n(octRec.official_overall_slitting || 46850);
+  const auditSpringTotal = n(octRec.official_spring_ok || 18768);
+  const auditHtDone = n(octRec.ht_done_qty || 31100);
+  const auditReadyToHeat = n(octRec.ready_to_heat_qty || 7250);
+  const auditHtNotReceived = n(octRec.ht_not_received_qty || 8500);
+  const auditSentToStore = n(octRec.sent_to_store_qty || 38800);
+  const auditReadyToSite = n(octRec.ready_to_site_qty || 0);
 
-  const liveCncFinishPool = octCncInput + uconCncPostOct;
-  const liveTappedTotal = octTapTotal + n(dmp.tap_post_oct);
-  const liveSlittedTotal = octSlitTotal + n(dmp.slit_post_oct);
-  const liveSpringsTotal = octSpringTotal + n(dmp.spring_post_oct);
+  const liveCncFinishPool = auditCncInput + uconCncPostAudit;
+  const liveTappedTotal = auditTapTotal + n(dmp.tap_post_audit);
+  const liveSlittedTotal = auditSlitTotal + n(dmp.slit_post_audit);
+  const liveSpringsTotal = auditSpringTotal + n(dmp.spring_post_audit);
 
   const waitingForTapping = Math.max(0, liveCncFinishPool - liveTappedTotal);
   const waitingForSlitting = Math.max(0, liveTappedTotal - liveSlittedTotal);
-  const readyToHeatLive = Math.max(0, octReadyToHeat + n(dmp.slit_post_oct) - n(dmp.ht_sent_post_oct));
-  const pendingAtHeatTreaterLive = Math.max(0, octHtNotReceived + n(dmp.ht_sent_post_oct) - n(dmp.ht_rec_post_oct));
-  const heatTreatmentDoneLive = octHtDone + n(dmp.ht_rec_post_oct);
-  const readyToSiteLive = Math.max(0, octReadyToSite + n(dmp.ht_rec_post_oct) - n(dmp.store_post_oct));
-  const sentToStoreCycleLive = octSentToStore + n(dmp.store_post_oct);
+  const readyToHeatLive = Math.max(0, auditReadyToHeat + n(dmp.slit_post_audit) - n(dmp.ht_sent_post_audit));
+  const pendingAtHeatTreaterLive = Math.max(0, auditHtNotReceived + n(dmp.ht_sent_post_audit) - n(dmp.ht_rec_post_audit));
+  const heatTreatmentDoneLive = auditHtDone + n(dmp.ht_rec_post_audit);
+  const readyToSiteLive = Math.max(0, auditReadyToSite + n(dmp.ht_rec_post_audit) - n(dmp.store_post_audit));
+  const sentToStoreCycleLive = auditSentToStore + n(dmp.store_post_audit);
 
   // Heat treatment vendor balances (cumulative from inward & outward registries)
   const htVendorsMap = new Map<string, { vendor: string; sentPcs: number; receivedPcs: number; pendingPcs: number; lastDate: string | null }>();
@@ -849,7 +856,7 @@ export async function computeLiveStockSnapshot() {
 
   return {
     generatedAt: new Date().toISOString(),
-    latestProductionDate: dmp.latest_prod_date || '2026-10-31',
+    latestProductionDate: dmp.latest_prod_date || '2026-12-18',
     yieldAssumptions: {
       standardThumbRulePcsPerMT: YIELD_STD_PCS_PER_MT,
       uconActualMeasuredPcsPerMT: YIELD_ACTUAL_UCON_CNC_PCS_PER_MT,
@@ -878,7 +885,7 @@ export async function computeLiveStockSnapshot() {
       totalPendingRodMTAtVendors: totalPendingAtCncVendorsMT,
     },
     inHouseWipPipeline: {
-      cycleLabel: 'October 2026 Audited + Live Post-Oct Entries',
+      cycleLabel: `${latestAuditMonth} Audited + Live Entries thru ${dmp.latest_prod_date || '2026-12-18'}`,
       cncFinishInputPool: liveCncFinishPool,
       tappedCompleted: liveTappedTotal,
       waitingForTapping,

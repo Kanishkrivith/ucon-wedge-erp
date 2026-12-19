@@ -164,9 +164,26 @@ export async function POST(req: Request) {
     }
 
     // Load complete live ERP database snapshot in parallel
-    const [stock, octProd, machinesRes, expRes, docsRes, recentHeatLotsRes, vendorRatesRes, overheadsRes, fyMonthlyRes] = await Promise.all([
+    const [stock, currentProd, allMonthsProdRes, machinesRes, expRes, docsRes, recentHeatLotsRes, vendorRatesRes, overheadsRes, fyMonthlyRes] = await Promise.all([
       computeLiveStockSnapshot(),
-      getDailyProductionMonthData('2026-10'),
+      getDailyProductionMonthData(),
+      pool.query(`
+        SELECT
+          month_key,
+          official_cnc_ok AS cnc_ok,
+          (official_tap1_ok + official_tap2_ok + official_tap3_ok)::int AS tapping_ok,
+          official_tap3_ok AS tap3_ok,
+          official_overall_slitting AS slitting_ok,
+          official_spring_ok AS spring_ok,
+          cnc_input_total,
+          ht_done_qty,
+          ready_to_heat_qty,
+          ht_not_received_qty,
+          sent_to_store_qty,
+          is_locked_audited
+        FROM monthly_production_reconciliation
+        ORDER BY month_key ASC
+      `),
       pool.query(`
         SELECT machine_code, machine_name, manufacturer, po_number, invoice_number,
           base_cost, gst_amount, total_cost, billed_invoice_total
@@ -235,11 +252,11 @@ export async function POST(req: Request) {
     const totalBilledCapex = machines.reduce((acc, m) => acc + Number(m.billed_invoice_total || m.total_cost || 0), 0);
 
     const doc = docsRes.rows[0] || {};
-    const s = octProd.summary;
+    const s = currentProd.summary;
     const wip = stock.inHouseWipPipeline;
     const steel = stock.rawSteelSummary;
 
-    const compactDays = octProd.days.map((d) => ({
+    const compactDays = currentProd.days.map((d) => ({
       date: d.production_date,
       dow: d.day_of_week,
       shifts: d.shifts_count,
@@ -247,6 +264,7 @@ export async function POST(req: Request) {
       cnc: d.cnc_total,
       t1: d.tap1_total,
       t2: d.tap2_total,
+      t3: d.tap3_total,
       s1: d.slit1_total,
       s2: d.slit2_total,
       s3: d.slit3_total,
@@ -261,12 +279,13 @@ export async function POST(req: Request) {
 
     const groundedContext = {
       plant: 'UCON Wedge Manufacturing Unit (Chennai)',
-      latestProductionMonth: octProd.activeMonth,
+      latestProductionMonth: currentProd.activeMonth,
       latestLoggedDate: stock.latestProductionDate,
-      monthlySummary: {
-        workingDays: octProd.dailyTotals.workingDays,
-        holidayDays: octProd.dailyTotals.holidayDays,
-        totalShifts: octProd.dailyTotals.totalShifts,
+      currentMonthSummary: {
+        month: currentProd.activeMonth,
+        workingDays: currentProd.dailyTotals.workingDays,
+        holidayDays: currentProd.dailyTotals.holidayDays,
+        totalShifts: currentProd.dailyTotals.totalShifts,
         uconCncOk: s.cncOk,
         uconCncRej: s.cncRej,
         tap1Ok: s.tap1Ok,
@@ -281,9 +300,10 @@ export async function POST(req: Request) {
         overallSlittingOk: s.overallSlitting,
         springAssembled: s.springOk,
         cncFinishInputTotal: s.cncFinishInputTotal,
-        cncFinishInputByVendor: octProd.cncFinishInput.map((x) => ({ vendor: x.code, name: x.vendor, qty: x.qty })),
+        cncFinishInputByVendor: currentProd.cncFinishInput.map((x) => ({ vendor: x.code, name: x.vendor, qty: x.qty })),
       },
-      octoberDailyLogbook: compactDays,
+      currentMonthDailyLogbook: compactDays,
+      allMonthsLogbookHistoryMay2025ToDec2026: allMonthsProdRes.rows,
       heatTreatmentAndStore: {
         htDone: wip.heatTreatmentDone,
         readyToHeatAtUcon: wip.readyToHeat,
@@ -365,8 +385,8 @@ export async function POST(req: Request) {
 
     // 2. Emergency Fallback ONLY if Gemini cloud API is temporarily unreachable
     const fallbackAnswer =
-      `Live Summary:\n` +
-      `• October 2026 Production: CNC ${fmt(s.cncOk)} | Tapping ${fmt(s.tappingTotal)} | Slitting ${fmt(s.overallSlitting)} | Springs ${fmt(s.springOk)}\n` +
+      `Live Summary (${currentProd.activeMonth} thru ${stock.latestProductionDate}):\n` +
+      `• ${currentProd.activeMonth} Production: CNC ${fmt(s.cncOk)} | Tapping ${fmt(s.tappingTotal)} (T3: ${fmt(s.tap3Ok)}) | Slitting ${fmt(s.overallSlitting)} | Springs ${fmt(s.springOk)}\n` +
       `• 20MnCr5 Steel: ${fmt(steel.totalPurchasedMT, 2)} MT purchased · ${fmt(steel.sriMuruganCuttingYardAvailableMT, 2)} MT at Sri Murugan Cutting Yard · ${fmt(steel.unallocatedRawSteelPoolMT, 2)} MT unallocated pool\n` +
       `• Vendor Pending CNC: ${fmt(stock.vendorSummary.totalPendingWedgesAtVendors)} pcs (${fmt(stock.vendorSummary.totalPendingRodMTAtVendors, 2)} MT)\n` +
       `• Heat Treatment & Store: ${fmt(wip.pendingAtHeatTreater)} pending at HT · ${fmt(wip.readyToHeat)} ready to heat · ${fmt(wip.readyToSite)} ready to site · ${fmt(wip.sentToStoreCurrentCycle)} sent to store\n` +

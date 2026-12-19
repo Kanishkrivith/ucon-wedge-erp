@@ -193,7 +193,7 @@ export async function GET(req: Request) {
     // Pre-populate continuous monthly calendar from Apr 2023 through latest active month (e.g. Dec 2026)
     // so every Financial Year (FY 2023-24, FY 2024-25, FY 2025-26, FY 2026-27) has complete rows ready for Labor/Rent entry!
     const nowYm = new Date().toISOString().slice(0, 7);
-    const endYm = nowYm > '2026-11' ? nowYm : '2026-11';
+    const endYm = nowYm > '2026-12' ? nowYm : '2026-12';
     {
       let y = 2023;
       let m = 4;

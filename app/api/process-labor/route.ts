@@ -175,7 +175,7 @@ export async function GET(req: Request) {
 
     const url = new URL(req.url);
     const mode = url.searchParams.get('mode') || 'MONTH'; // MONTH | FY | ALL
-    const requestedMonth = url.searchParams.get('month') || '2026-10';
+    const requestedMonth = url.searchParams.get('month') || '2026-12';
     const requestedFy = url.searchParams.get('fy') || 'FY 2026-27';
 
     // Determine active SQL month filter

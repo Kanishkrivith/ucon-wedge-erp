@@ -29,8 +29,20 @@ const EMPTY_FORM = {
   downtime_notes: '',
 };
 
+const CURRENT_YM = '2026-12';
+const AUDITED_MONTHS = new Set(['2026-03', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11']);
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function formatMonthLabel(ym: string): string {
+  const [y, m] = ym.split('-').map(Number);
+  const label = y && m >= 1 && m <= 12 ? `${MONTH_NAMES[m - 1]} ${y}` : ym;
+  if (ym === CURRENT_YM) return `📅 ${label} (Current Month · Live MTD)`;
+  if (AUDITED_MONTHS.has(ym)) return `📅 ${label} (Audited Logbook)`;
+  return `📅 ${label}`;
+}
+
 export default function DailyProductionPage() {
-  const [selectedMonth, setSelectedMonth] = useState<string>('2026-10');
+  const [selectedMonth, setSelectedMonth] = useState<string>(CURRENT_YM);
   const [payload, setPayload] = useState<any>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string>('');
@@ -160,9 +172,9 @@ export default function DailyProductionPage() {
               color: '#0b2345',
             }}
           >
-            {(payload?.availableMonths || ['2026-10']).map((m: string) => (
+            {(payload?.availableMonths || [CURRENT_YM]).map((m: string) => (
               <option key={m} value={m}>
-                {m === '2026-10' ? '📅 October 2026 (Audited Logbook)' : `📅 ${m}`}
+                {formatMonthLabel(m)}
               </option>
             ))}
           </select>

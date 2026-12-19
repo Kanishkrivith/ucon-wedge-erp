@@ -75,7 +75,7 @@ const QUICK_BRIEFS = [
   { label: 'Steel & Vendor Pending', query: 'What is our 20MnCr5 steel stock at Sri Murugan cutting yard and pending rod balance at each CNC vendor?' },
   { label: 'HT Pending & Store', query: 'Show Heat Treatment pending wedges at Unitherm & Techmat, Ready to Heat stock, Store dispatches, and Ready to Site stock.' },
   { label: 'Tools & Springs Stock', query: 'What is our live stock of slitting cutters, buttress taps, retaining springs, carbide inserts, and coolants?' },
-  { label: 'Leaves & Downtime', query: 'Summarize operator leaves, machine stops, holidays, and highest production days in October 2026.' },
+  { label: 'Leaves & Downtime', query: 'Summarize operator leaves, machine breakdowns, holidays, and highest production days in the current month (December 2026).' },
   { label: 'CAPEX & Cost/Wedge', query: 'Give me total CAPEX machinery investment with GST and our current normalized cost per wedge.' },
 ];
 

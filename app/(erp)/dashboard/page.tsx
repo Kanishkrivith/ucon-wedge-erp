@@ -197,15 +197,15 @@ export default function DashboardPage() {
           color="#6d28d9"
         />
         <Stat
-          label={`Production Output (${metrics.latestProductionMonth || '2026-10'})`}
-          value={loading ? '…' : `${Number(metrics.monthlyGood || 78845).toLocaleString('en-IN')} Slitted`}
-          sub={`Tapped: ${Number(metrics.monthlyTapping || 86489).toLocaleString('en-IN')} · Store Sent: ${Number(metrics.monthlySentToStore || 65600).toLocaleString('en-IN')}`}
+          label={`Production Output (${metrics.latestProductionMonth || '2026-12'})`}
+          value={loading ? '…' : `${Number(metrics.monthlyGood ?? 0).toLocaleString('en-IN')} Slitted`}
+          sub={`Tapped: ${Number(metrics.monthlyTapping ?? 0).toLocaleString('en-IN')} · Store Sent: ${Number(metrics.monthlySentToStore ?? 0).toLocaleString('en-IN')}`}
           color="var(--blue)"
         />
         <Stat
           label="Ready to Site / HT Pending"
-          value={loading ? '…' : `${Number(metrics.monthlyReadyToSite || 30600).toLocaleString('en-IN')} Ready`}
-          sub={`HT Pending: ${Number(metrics.monthlyHtPending || 40265).toLocaleString('en-IN')} · Steel: ${metrics.totalSteelPurchasedMT || 113.76} MT`}
+          value={loading ? '…' : `${Number(metrics.monthlyReadyToSite ?? 0).toLocaleString('en-IN')} Ready`}
+          sub={`HT Pending: ${Number(metrics.monthlyHtPending ?? 0).toLocaleString('en-IN')} · Steel: ${metrics.totalSteelPurchasedMT ?? 0} MT`}
           color="#b45309"
         />
       </div>

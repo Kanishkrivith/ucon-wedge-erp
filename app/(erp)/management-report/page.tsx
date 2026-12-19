@@ -37,7 +37,7 @@ export default function ManagementReportPage() {
   const [ovhSaving, setOvhSaving] = useState<boolean>(false);
   const [ovhMsg, setOvhMsg] = useState<string>('');
   const [ovhForm, setOvhForm] = useState({
-    month_key: '2026-10',
+    month_key: '2026-12',
     labor_wages: '0',
     factory_rent: '0',
     electricity_power: '0',
@@ -78,7 +78,7 @@ export default function ManagementReportPage() {
       });
     } else {
       setOvhForm({
-        month_key: '2026-10',
+        month_key: '2026-12',
         labor_wages: '0',
         factory_rent: '0',
         electricity_power: '0',

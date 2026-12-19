@@ -213,7 +213,7 @@ export default function InventoryStockBalancePage() {
               Auto-updates live whenever a Day-In / Day-Out production entry is saved on the Production Logbook page.
             </small>
           </div>
-          <span className="badge green">Latest Log: {snap?.latestProductionDate || '2026-10-31'}</span>
+          <span className="badge green">Latest Log: {snap?.latestProductionDate || '2026-12-18'}</span>
         </div>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 10 }}>
@@ -396,9 +396,10 @@ export default function InventoryStockBalancePage() {
           </div>
 
           <div style={{ padding: 12, background: '#fef2f2', borderRadius: 8, border: '1px solid #fecaca', fontSize: 12, color: '#7f1d1d' }}>
-            <b>October 2026 Audited Heat Treatment Balance:</b> Out of <b>78,845</b> overall slitted wedges,{' '}
-            <b>30,830</b> completed heat treatment, <b>7,750</b> are on UCON floor ready to dispatch for HT, and{' '}
-            <b>40,265</b> are currently pending return from heat treatment vendors (primarily Unitherm Engineers).
+            <b>Live Heat Treatment Balance ({wip?.cycleLabel || 'Latest Audited + Current Month MTD'}):</b> Out of{' '}
+            <b>{fmt(wip?.slittedCompleted)}</b> slitted wedges in the active cycle,{' '}
+            <b>{fmt(wip?.heatTreatmentDone)}</b> completed heat treatment, <b>{fmt(wip?.readyToHeat)}</b> are on UCON floor ready to dispatch for HT, and{' '}
+            <b>{fmt(wip?.pendingAtHeatTreater)}</b> are currently pending return from heat treatment vendors.
           </div>
         </section>
       </div>
