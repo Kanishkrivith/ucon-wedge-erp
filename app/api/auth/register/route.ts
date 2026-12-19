@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { pool } from '@/lib/db';
 import { hashPassword } from '@/lib/auth';
+import { checkRateLimit, recordRateLimitHit, getClientIp } from '@/lib/rate-limit';
 
 const ROLE_MAP: Record<string, string> = {
   'Production Staff': 'PRODUCTION_STAFF',
@@ -16,6 +17,17 @@ const ROLE_MAP: Record<string, string> = {
 
 export async function POST(req: Request) {
   try {
+    const clientIp = getClientIp(req);
+    const ipBucket = `register:ip:${clientIp}`;
+    const ipLimit = await checkRateLimit(ipBucket, 5, 60);
+    if (!ipLimit.allowed) {
+      return NextResponse.json(
+        { error: 'Too many registration requests from this device. Please try again later.' },
+        { status: 429, headers: { 'Retry-After': String(ipLimit.retryAfterSeconds || 3600) } }
+      );
+    }
+    await recordRateLimitHit(ipBucket, 5, 60, 60);
+
     const { name, email, password, confirmPassword, requestedRole } = await req.json();
 
     const cleanName = String(name || '').trim();

@@ -87,3 +87,17 @@ export async function requirePermission(code: string) {
   if (!r.rows[0]) throw new Error('FORBIDDEN');
   return u;
 }
+
+export const ROLE_GROUPS = {
+  EXECUTIVE_VIEW: ['Super Admin', 'MD', 'DIRECTOR', 'PLANT_MANAGER', 'ACCOUNTS_ADMIN'],
+  FINANCE_AND_TALLY: ['Super Admin', 'MD', 'DIRECTOR', 'ACCOUNTS_ADMIN', 'PLANT_MANAGER'],
+  DOCUMENT_DELETE: ['Super Admin', 'MD', 'DIRECTOR', 'DOCUMENT_ADMIN'],
+  DOCUMENT_POST_ERP: ['Super Admin', 'MD', 'DIRECTOR', 'DOCUMENT_ADMIN', 'ACCOUNTS_ADMIN', 'PLANT_MANAGER'],
+} as const;
+
+export function hasAnyRole(user: { role?: string | null } | null | undefined, allowedRoles: readonly string[]): boolean {
+  if (!user?.role) return false;
+  const norm = String(user.role).trim().toUpperCase().replace(/\s+/g, '_');
+  if (norm === 'SUPER_ADMIN') return true;
+  return allowedRoles.some((r) => String(r).trim().toUpperCase().replace(/\s+/g, '_') === norm);
+}

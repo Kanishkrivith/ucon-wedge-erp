@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import { pool } from '@/lib/db';
 import { hashToken } from '@/lib/auth';
+import { checkRateLimit, recordRateLimitHit, getClientIp } from '@/lib/rate-limit';
 
 export async function POST(req: Request) {
   try {
@@ -16,6 +17,25 @@ export async function POST(req: Request) {
     if (!cleanEmail) {
       return NextResponse.json({ error: 'Please enter your email address.' }, { status: 400 });
     }
+
+    const clientIp = getClientIp(req);
+    const emailBucket = `forgot:email:${cleanEmail}`;
+    const ipBucket = `forgot:ip:${clientIp}`;
+    const [emailLimit, ipLimit] = await Promise.all([
+      checkRateLimit(emailBucket, 3, 15),
+      checkRateLimit(ipBucket, 10, 15),
+    ]);
+    if (!emailLimit.allowed || !ipLimit.allowed) {
+      const waitSecs = Math.max(emailLimit.retryAfterSeconds, ipLimit.retryAfterSeconds, 60);
+      return NextResponse.json(
+        { error: 'Too many password reset requests. Please try again in a few minutes.' },
+        { status: 429, headers: { 'Retry-After': String(waitSecs) } }
+      );
+    }
+    await Promise.all([
+      recordRateLimitHit(emailBucket, 3, 15, 15),
+      recordRateLimitHit(ipBucket, 10, 15, 15),
+    ]);
 
     // Look up user
     const res = await pool.query(
@@ -48,7 +68,11 @@ export async function POST(req: Request) {
     );
 
     const resetUrl = `/reset-password?token=${token}`;
-    console.log(`[UCON ERP] Password Reset requested for ${cleanEmail}. Direct link: ${resetUrl}`);
+    if (process.env.NODE_ENV !== 'production') {
+      console.log(`[UCON ERP DEV] Password Reset link for ${cleanEmail}: ${resetUrl}`);
+    } else {
+      console.log(`[UCON ERP] Password Reset token issued for user ${user.id}`);
+    }
 
     // In local development, return resetUrl to assist immediate testing
     return NextResponse.json({

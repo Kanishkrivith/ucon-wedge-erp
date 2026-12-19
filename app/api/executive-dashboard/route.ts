@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { pool } from '@/lib/db';
-import { getSessionUser } from '@/lib/auth';
+import { getSessionUser, hasAnyRole, ROLE_GROUPS } from '@/lib/auth';
 import { computeLiveStockSnapshot } from '@/lib/stock-engine';
 
 export const dynamic = 'force-dynamic';
@@ -46,6 +46,12 @@ export async function GET() {
   try {
     const user = await getSessionUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    if (!hasAnyRole(user, ROLE_GROUPS.EXECUTIVE_VIEW)) {
+      return NextResponse.json(
+        { error: 'Forbidden: Executive Command Center is restricted to authorized management roles.' },
+        { status: 403 }
+      );
+    }
 
     // Ensure overheads table exists safely
     await pool.query(`

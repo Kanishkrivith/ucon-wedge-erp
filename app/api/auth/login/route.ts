@@ -3,6 +3,12 @@ import crypto from 'node:crypto';
 import { cookies } from 'next/headers';
 import { pool } from '@/lib/db';
 import { verifyPassword, hashToken } from '@/lib/auth';
+import {
+  checkRateLimit,
+  recordRateLimitHit,
+  clearRateLimit,
+  getClientIp,
+} from '@/lib/rate-limit';
 
 export async function POST(req: Request) {
   try {
@@ -12,17 +18,46 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Email and password are required.' }, { status: 400 });
     }
 
+    const cleanEmail = String(email).trim().toLowerCase();
+    const clientIp = getClientIp(req);
+    const emailBucket = `login:email:${cleanEmail}`;
+    const ipBucket = `login:ip:${clientIp}`;
+
+    // Brute-force lockout check: max 5 failures per email or 15 per IP per 15-minute window
+    const [emailLimit, ipLimit] = await Promise.all([
+      checkRateLimit(emailBucket, 5, 15),
+      checkRateLimit(ipBucket, 15, 15),
+    ]);
+
+    if (!emailLimit.allowed || !ipLimit.allowed) {
+      const waitSecs = Math.max(emailLimit.retryAfterSeconds, ipLimit.retryAfterSeconds, 60);
+      const waitMins = Math.ceil(waitSecs / 60);
+      return NextResponse.json(
+        {
+          error: `Too many failed login attempts. Please wait ${waitMins} minute${waitMins === 1 ? '' : 's'} before trying again.`,
+        },
+        {
+          status: 429,
+          headers: { 'Retry-After': String(waitSecs) },
+        }
+      );
+    }
+
     const res = await pool.query(
       `SELECT id, name, email, password_hash, role, active, account_status
        FROM users
        WHERE LOWER(email) = LOWER($1)
        LIMIT 1`,
-      [email.trim()]
+      [cleanEmail]
     );
 
     const user = res.rows[0];
 
     if (!user) {
+      await Promise.all([
+        recordRateLimitHit(emailBucket, 5, 15, 15),
+        recordRateLimitHit(ipBucket, 15, 15, 15),
+      ]);
       return NextResponse.json({ error: 'Invalid email or password.' }, { status: 401 });
     }
 
@@ -35,8 +70,15 @@ export async function POST(req: Request) {
 
     const isValid = verifyPassword(password, user.password_hash);
     if (!isValid) {
+      await Promise.all([
+        recordRateLimitHit(emailBucket, 5, 15, 15),
+        recordRateLimitHit(ipBucket, 15, 15, 15),
+      ]);
       return NextResponse.json({ error: 'Invalid email or password.' }, { status: 401 });
     }
+
+    // Clear failed-attempt counter on successful authentication
+    await clearRateLimit(emailBucket);
 
     // Generate secure session token
     const token = crypto.randomBytes(32).toString('hex');

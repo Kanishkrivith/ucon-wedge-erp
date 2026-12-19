@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { pool } from '@/lib/db';
-import { getSessionUser } from '@/lib/auth';
+import { getSessionUser, hasAnyRole, ROLE_GROUPS } from '@/lib/auth';
 import { processDocumentOCR } from '@/lib/ai/document-ocr';
 import { processExcelDocument } from '@/lib/ai/excel-document-parser';
 import { resolveRegisteredVendor } from '@/lib/vendors/vendor-resolver';
@@ -1177,6 +1177,12 @@ export async function PATCH(req: Request) {
 
     // Controlled ERP Posting & Draft Updates (Sections 51, 53, 78 & 86 requirement)
     if (action === 'verify' || action === 'post_to_erp' || action === 'save_draft' || action === 'update_lines') {
+      if ((action === 'verify' || action === 'post_to_erp') && !hasAnyRole(user, ROLE_GROUPS.DOCUMENT_POST_ERP)) {
+        return json(
+          { error: 'Forbidden: Your role cannot approve or post documents to the official ERP ledger.' },
+          { status: 403 }
+        );
+      }
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
@@ -1758,6 +1764,12 @@ export async function DELETE(req: Request) {
   try {
     const user = await getSessionUser();
     if (!user) return json({ error: 'Unauthorized' }, { status: 401 });
+    if (!hasAnyRole(user, ROLE_GROUPS.DOCUMENT_DELETE)) {
+      return json(
+        { error: 'Forbidden: Only Super Admin, Executive, or Document Admin can delete documents from the vault.' },
+        { status: 403 }
+      );
+    }
 
     const url = new URL(req.url);
     const id = url.searchParams.get('id');

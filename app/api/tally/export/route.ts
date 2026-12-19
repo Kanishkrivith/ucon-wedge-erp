@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { pool } from '@/lib/db';
+import { getSessionUser, hasAnyRole, ROLE_GROUPS } from '@/lib/auth';
 import {
   buildTallyMastersXml,
   buildTallyVouchersXml,
@@ -8,6 +9,15 @@ import {
 } from '@/lib/tally/tally-xml-builder';
 
 export const dynamic = 'force-dynamic';
+
+function escapeXml(value: string): string {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
 
 // Fallback master vendor catalog (36 verified vendors) in case database is offline
 const FALLBACK_VENDORS: TallyVendorLedger[] = [
@@ -162,9 +172,21 @@ const SAMPLE_VOUCHERS: TallyVoucher[] = [
 ];
 
 export async function GET(req: Request) {
+  const user = await getSessionUser();
+  if (!user) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  }
+  if (!hasAnyRole(user, ROLE_GROUPS.FINANCE_AND_TALLY)) {
+    return NextResponse.json(
+      { error: 'Forbidden: Only Super Admin, Executive, Plant Manager, or Accounts Admin can export Tally vouchers.' },
+      { status: 403 }
+    );
+  }
+
   const url = new URL(req.url);
   const type = url.searchParams.get('type') || 'all'; // 'masters' | 'vouchers' | 'all'
-  const companyName = url.searchParams.get('company') || 'UCON WEDGE MANUFACTURING UNIT';
+  const rawCompany = (url.searchParams.get('company') || 'UCON WEDGE MANUFACTURING UNIT').trim().slice(0, 120);
+  const companyName = escapeXml(rawCompany);
 
   let vendors: TallyVendorLedger[] = FALLBACK_VENDORS;
 

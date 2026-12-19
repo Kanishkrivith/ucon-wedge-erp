@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { pool } from '@/lib/db';
-import { getSessionUser } from '@/lib/auth';
+import { getSessionUser, hasAnyRole, ROLE_GROUPS } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -43,6 +43,12 @@ export async function GET(req: Request) {
   try {
     const user = await getSessionUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    if (!hasAnyRole(user, ROLE_GROUPS.EXECUTIVE_VIEW)) {
+      return NextResponse.json(
+        { error: 'Forbidden: FY Output & Investment financials are restricted to management and accounts roles.' },
+        { status: 403 }
+      );
+    }
 
     await ensureOverheadsTable();
 
@@ -536,6 +542,12 @@ export async function POST(req: Request) {
   try {
     const user = await getSessionUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    if (!hasAnyRole(user, ROLE_GROUPS.FINANCE_AND_TALLY)) {
+      return NextResponse.json(
+        { error: 'Forbidden: Only Super Admin, Executive, Plant Manager, or Accounts Admin can update monthly overheads.' },
+        { status: 403 }
+      );
+    }
 
     await ensureOverheadsTable();
 

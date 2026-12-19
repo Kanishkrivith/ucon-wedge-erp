@@ -18,6 +18,9 @@ export function middleware(req: NextRequest) {
   }
 
   if (!token && !isAuthPage) {
+    if (path.startsWith('/api/')) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
     return NextResponse.redirect(new URL('/login', req.url));
   }
 
