@@ -187,7 +187,10 @@ export default function StockFlowPage() {
             >
               <span>
                 <b>✓ Live Verified Data ({sel.label}):</b> Reconciled across <b>{dedup.inwardRowsClean}</b> Clean Inward GRINs,{' '}
-                <b>{dedup.outwardRowsClean}</b> Clean Outward DCs &amp; <b>{dedup.uniqueActiveDocs}</b> Unique Scanned Documents ({dedup.duplicatesQuarantined} exact duplicate files excluded).
+                <b>{dedup.outwardRowsClean}</b> Clean Outward DCs &amp; <b>{dedup.uniqueActiveDocs}</b> Unique Scanned Documents
+                {dedup.duplicatesQuarantined > 0
+                  ? ` (${dedup.duplicatesQuarantined} exact duplicate files excluded).`
+                  : ' (0 duplicates — vault 100% clean).'}
               </span>
               <span>
                 <b>Normalized Cost/Wedge:</b>{' '}

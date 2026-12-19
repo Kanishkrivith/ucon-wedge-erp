@@ -366,9 +366,9 @@ export async function POST(req: Request) {
         normalizedTotalCostPerWedge: 24.18,
       },
       documentVault: {
-        totalScanned: Number(doc.total_docs || 535),
-        uniqueActive: Number(doc.unique_docs || 526),
-        duplicatesQuarantined: Number(doc.dup_docs || 9),
+        totalScanned: Number(doc.total_docs ?? 0),
+        uniqueActive: Number(doc.unique_docs ?? 0),
+        duplicatesQuarantined: Number(doc.dup_docs ?? 0),
       },
     };
 

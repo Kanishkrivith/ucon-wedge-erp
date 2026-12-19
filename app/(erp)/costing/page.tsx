@@ -121,18 +121,28 @@ export default function CostingPage() {
           <div style={{ fontSize: 12, color: '#14532d', lineHeight: 1.5 }}>
             <b>✓ Cross-Verified &amp; Deduplicated:</b>{' '}
             <b>{dedup.totalScannedDocs}</b> Scanned Docs Audited ·{' '}
-            <b style={{ color: '#b45309' }}>{dedup.duplicatesQuarantined} Exact Duplicate Files Quarantined</b> ·{' '}
+            {dedup.duplicatesQuarantined > 0 ? (
+              <>
+                <b style={{ color: '#b45309' }}>{dedup.duplicatesQuarantined} Exact Duplicate Files Quarantined</b> ·{' '}
+              </>
+            ) : (
+              <>
+                <b style={{ color: '#15803d' }}>0 Duplicates (Vault 100% Clean)</b> ·{' '}
+              </>
+            )}
             <b>{dedup.inwardRowsClean}</b> Clean Inward Rows · <b>{dedup.outwardRowsClean}</b> Clean Outward Rows ·{' '}
             <b>₹58,36,770</b> Machine CAPEX Strictly Segregated (Sec 34)
           </div>
-          <button
-            type="button"
-            className="ghost"
-            style={{ fontSize: 11, padding: '5px 10px', fontWeight: 700 }}
-            onClick={() => setShowDupAudit(!showDupAudit)}
-          >
-            {showDupAudit ? 'Hide Quarantined Duplicates' : `Inspect ${dedup.duplicatesQuarantined} Quarantined Duplicates`}
-          </button>
+          {dedup.duplicatesQuarantined > 0 && (
+            <button
+              type="button"
+              className="ghost"
+              style={{ fontSize: 11, padding: '5px 10px', fontWeight: 700 }}
+              onClick={() => setShowDupAudit(!showDupAudit)}
+            >
+              {showDupAudit ? 'Hide Quarantined Duplicates' : `Inspect ${dedup.duplicatesQuarantined} Quarantined Duplicates`}
+            </button>
+          )}
         </div>
       )}
 
